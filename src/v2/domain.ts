@@ -15,7 +15,20 @@ export const categories = [
 ] as const;
 export type Category = (typeof categories)[number];
 export type Policy = "weekly" | "reserve" | "manual";
+export type Product = {
+  code: string;
+  variant: string;
+  itemId: string;
+  size?: number;
+  aliases: { store: string; text: string }[];
+};
 export type Batch = {
+  lineId?: string;
+  pending?: string;
+  code?: string;
+  parent?: string;
+  cost?: number;
+  currency?: string;
   id: string;
   quantity: number | null;
   location: string;
@@ -28,6 +41,7 @@ export type Batch = {
   mealEstimate?: number;
 };
 export type Item = {
+  requestedCode?: string;
   id: string;
   name: string;
   category: Category;
@@ -42,6 +56,16 @@ export type Item = {
   legacy?: unknown;
 };
 export type PurchaseLine = {
+  code?: string;
+  variant?: string;
+  alias?: string;
+  pending?: string;
+  currency?: string;
+  basis?: number;
+  basisUnit?: string;
+  unitPrice?: number;
+  discount?: number;
+  uncertain?: boolean;
   id: string;
   itemId: string;
   name: string;
@@ -68,6 +92,8 @@ export type Purchase = {
 };
 export type History = { id: string; date: string; description: string };
 export type State = {
+  products?: Product[];
+  events?: Record<string, unknown>[];
   revision: number;
   items: Item[];
   purchases: Purchase[];
@@ -86,6 +112,8 @@ const aliases: Record<string, string> = {
   each: "pcs",
   ea: "pcs",
   count: "pcs",
+  lbs: "lb",
+  pounds: "lb",
   grams: "g",
   kilograms: "kg",
   litres: "l",
@@ -159,7 +187,11 @@ export function stock(item: Item, on?: string, excludeSoup = false) {
   let qty = 0,
     unknown = 0;
   for (const b of item.batches) {
-    if ((on && !usable(b, on)) || (excludeSoup && b.tags.includes("soup")))
+    if (
+      b.pending ||
+      (on && !usable(b, on)) ||
+      (excludeSoup && b.tags.includes("soup"))
+    )
       continue;
     const n = b.quantity;
     if (n === null) unknown++;
@@ -175,7 +207,7 @@ export function coverage(items: Item[], category: Category, on: string) {
   )) {
     const before = meals;
     for (const b of i.batches) {
-      if (!usable(b, on) || b.tags.includes("soup")) continue;
+      if (b.pending || !usable(b, on) || b.tags.includes("soup")) continue;
       const q = b.quantity;
       if (b.mealEstimate !== undefined) meals += b.mealEstimate;
       else if (q === null || i.mealsPerUnit === undefined) unknown++;
@@ -190,6 +222,11 @@ export function coverage(items: Item[], category: Category, on: string) {
   return { meals, unknown };
 }
 export function recommendations(s: State, on: string) {
+  const waiting = new Set(
+    s.items.flatMap((i) =>
+      i.batches.filter((b) => b.pending && usable(b, on)).map((b) => b.pending),
+    ),
+  );
   const weekly = Array.from(
     new Set(
       s.items.filter((i) => i.policy === "weekly").map((i) => i.category),
@@ -199,18 +236,21 @@ export function recommendations(s: State, on: string) {
     return {
       category,
       ...v,
+      pending: s.items.some(
+        (i) => i.category === category && waiting.has(i.id),
+      ),
       target: s.plannedMeals,
       gap: Math.max(0, s.plannedMeals - v.meals),
     };
   });
   const reserves = s.items
-    .filter((i) => i.policy !== "manual" && i.reserve > 0)
+    .filter((i) => !waiting.has(i.id) && i.policy !== "manual" && i.reserve > 0)
     .map((i) => ({ item: i, ...stock(i, on, true) }))
     .filter((x) => x.quantity < x.item.reserve)
     .map((x) => ({ ...x, gap: Math.max(0, x.item.reserve - x.quantity) }));
   const soups = s.items.flatMap((i) =>
     i.batches
-      .filter((b) => b.tags.includes("soup") && usable(b, on))
+      .filter((b) => !b.pending && b.tags.includes("soup") && usable(b, on))
       .map((b) => ({ item: i, batch: b })),
   );
   return {
@@ -245,6 +285,7 @@ export function purchaseFingerprint(p: Purchase) {
         l.purchased,
         unit(l.purchaseUnit),
         l.packsPerBag ?? null,
+        l.code ? barcode(l.code) : null,
         l.totalPrice ?? null,
       ])
       .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
@@ -305,6 +346,18 @@ export function validatePurchase(p: Purchase, s: State) {
     assert(
       l.name.trim() && positive(l.purchased) && l.purchaseUnit.trim(),
       "Each line needs a name and positive purchase quantity.",
+    );
+    for (const field of [l.alias, l.variant, l.code, l.basisUnit, l.currency])
+      assert(
+        field === undefined || typeof field === "string",
+        "Check product and price details",
+      );
+    checkPrice(l);
+    assert(
+      !l.pending ||
+        l.pending === l.itemId ||
+        s.items.some((i) => i.id === l.pending),
+      "Choose processing destination",
     );
     if (unit(l.inventoryUnit) === "pack") {
       assert(
@@ -380,7 +433,52 @@ export function recordPurchase(s: State, p: Purchase): State {
       l.inventoryQuantity === null || n !== null,
       "Incompatible inventory unit.",
     );
+    const code = l.code ? barcode(l.code) : undefined;
+    if (code) {
+      const list = (out.products ??= []);
+      let product = list.find((x) => x.code === code);
+      if (!product) {
+        assert(l.variant?.trim(), "Name the product variant");
+        product = {
+          code,
+          itemId: item.id,
+          variant: l.variant,
+          size: l.packsPerBag,
+          aliases: [],
+        };
+        list.push(product);
+      }
+      assert(
+        (!l.variant || product.variant === l.variant) &&
+          product.itemId === item.id &&
+          (!product.size || !l.packsPerBag || product.size === l.packsPerBag),
+        "Check variant or package size",
+      );
+      product.size ??= l.packsPerBag;
+      if (l.alias?.trim()) {
+        const store = normal(p.store),
+          text = normal(l.alias);
+        assert(
+          !list.some(
+            (x) =>
+              x !== product &&
+              x.aliases.some((a) => a.store === store && a.text === text),
+          ),
+          "Alias belongs to another variant",
+        );
+        product.aliases.push({ store, text });
+      }
+    }
     item.batches.push({
+      code,
+      lineId: l.id,
+      pending: l.pending || undefined,
+      cost: n
+        ? l.totalPrice === undefined
+          ? undefined
+          : l.totalPrice / n
+        : undefined,
+      currency: l.currency,
       id: l.id,
       quantity: n,
       location: l.location || "Unassigned",
@@ -390,7 +488,11 @@ export function recordPurchase(s: State, p: Purchase): State {
       purchaseId: p.id,
       tags: l.tags,
     });
-    if (item.shopping > 0 && n !== null) {
+    if (
+      (!item.requestedCode || item.requestedCode === code) &&
+      item.shopping > 0 &&
+      n !== null
+    ) {
       const purchasedForList = convert(
         n,
         item.unit,
@@ -398,6 +500,7 @@ export function recordPurchase(s: State, p: Purchase): State {
       );
       if (purchasedForList !== null)
         item.shopping = Math.max(0, item.shopping - purchasedForList);
+      if (!item.shopping) delete item.requestedCode;
     }
   }
   out.purchases.push(structuredClone(p));
@@ -430,6 +533,20 @@ export function changeBatch(
   assert(i, "Item not found");
   const b = i.batches.find((b) => b.id === batchId);
   assert(b, "Batch no longer exists.");
+  (out.events ??= []).push({
+    date: today(),
+    itemId,
+    batchId,
+    before: structuredClone(b),
+    op,
+  });
+  if (op.kind === "resolve" && b.lineId) {
+    const line = out.purchases
+      .find((p) => p.id === b.purchaseId)
+      ?.lines.find((l) => l.id === b.lineId);
+    const n = convert(op.quantity, op.unit, i.unit);
+    if (line?.totalPrice !== undefined && n) b.cost = line.totalPrice / n;
+  }
   if (op.kind === "consume") {
     if (op.quantity === null) {
       i.batches = i.batches.filter((x) => x.id !== b.id);
@@ -633,17 +750,25 @@ export function assistant(raw: string, s: State): Purchase {
         typeof l.name === "string" && typeof l.purchaseUnit === "string",
         "Expected a name and purchase unit",
       );
-      const item = s.items.find(
-        (i) => i.id === l.itemId || normal(i.name) === normal(l.name),
+      const sku = l.code
+        ? s.products?.find((x) => x.code === barcode(l.code!))
+        : findAlias(s, p.store, l.name);
+      const item = s.items.find((i) =>
+        sku
+          ? i.id === sku.itemId
+          : i.id === l.itemId || normal(i.name) === normal(l.name),
       );
       assert(
         !item ||
           ((!l.itemId || l.itemId === item.id) &&
-            normal(item.name) === normal(l.name)),
+            (sku || normal(item.name) === normal(l.name))),
         "Check existing item match",
       );
       return {
         ...l,
+        ...(sku
+          ? { name: item!.name, code: sku.code, variant: sku.variant }
+          : {}),
         id: l.id || id(),
         itemId: l.itemId || item?.id || id(),
         inventoryUnit:
@@ -658,7 +783,22 @@ export function assistant(raw: string, s: State): Purchase {
       };
     }),
   };
-  validatePurchase(draft, s);
+  validatePurchase(
+    {
+      ...draft,
+      lines: draft.lines.map((l) =>
+        l.uncertain
+          ? {
+              ...l,
+              uncertain: false,
+              unitPrice: undefined,
+              discount: undefined,
+            }
+          : l,
+      ),
+    },
+    s,
+  );
   return draft;
 }
 
@@ -724,4 +864,157 @@ export function bagCount(purchased: number, packsPerBag?: number) {
     inventoryQuantity:
       packsPerBag === undefined ? null : purchased * packsPerBag,
   };
+}
+export function barcode(raw: string) {
+  const n = raw.trim();
+  assert(
+    /^(?:\d{8}|\d{12}|\d{13})$/.test(n) &&
+      !/^0+$/.test(n) &&
+      [...n]
+        .reverse()
+        .reduce((sum, c, i) => sum + Number(c) * (i % 2 ? 3 : 1), 0) %
+        10 ===
+        0,
+    "Check the UPC-A or EAN digits",
+  );
+  const code = n.length === 12 ? "0" + n : n;
+  assert(!/^(02|2)/.test(code), "Local variable codes need manual review");
+  return code;
+}
+export function findAlias(s: State, store: string, name: string) {
+  return s.products?.find((p) =>
+    p.aliases.some((a) => a.store === normal(store) && a.text === normal(name)),
+  );
+}
+export function checkPrice(l: PurchaseLine) {
+  assert(
+    !l.uncertain,
+    "Review uncertain receipt values and clear the review flag",
+  );
+  assert(
+    !l.currency || /^[A-Z]{3}$/.test(l.currency),
+    "Use a three-letter currency",
+  );
+  for (const n of [l.discount, l.unitPrice])
+    assert(
+      n === undefined || (Number.isFinite(n) && n >= 0),
+      "Check price or discount",
+    );
+  if (l.unitPrice !== undefined) {
+    assert(
+      positive(l.basis!) && l.basisUnit?.trim(),
+      "Enter the printed pricing basis",
+    );
+    const q = convert(l.purchased, l.purchaseUnit, l.basisUnit);
+    if (q !== null && l.totalPrice !== undefined)
+      assert(
+        Math.abs(
+          l.totalPrice + (l.discount ?? 0) - (q * l.unitPrice) / l.basis!,
+        ) <= 0.010001,
+        "Printed price and net total disagree",
+      );
+  }
+}
+export type Output = {
+  quantity: number;
+  location: string;
+  label: string;
+  expires?: string;
+};
+export function processStock(
+  s: State,
+  revision: number,
+  source: string,
+  batch: string,
+  target: string,
+  used: number,
+  waste: number,
+  outputs: Output[],
+): State {
+  assert(s.revision === revision, "Stock changed. Review again.");
+  const out = structuredClone(s),
+    i = out.items.find((x) => x.id === source),
+    t = out.items.find((x) => x.id === target),
+    b = i?.batches.find((x) => x.id === batch);
+  assert(
+    i &&
+      t &&
+      b &&
+      b.quantity !== null &&
+      positive(used) &&
+      used <= b.quantity &&
+      Number.isFinite(waste) &&
+      waste >= 0 &&
+      waste < used,
+    "Check input and waste",
+  );
+  const total = outputs.reduce((n, x) => n + x.quantity, 0);
+  assert(
+    positive(total) &&
+      outputs.every(
+        (x) =>
+          positive(x.quantity) &&
+          x.location.trim() &&
+          (!x.expires ||
+            (validDate(x.expires) && (!b.expires || x.expires <= b.expires))),
+      ),
+    "Check yield, locations and expiry",
+  );
+  const equivalent = convert(total, t.unit, i.unit);
+  if (
+    i === t ||
+    (equivalent !== null &&
+      ["kg", "g", "lb", "oz", "ml", "l"].includes(unit(i.unit)))
+  )
+    assert(
+      equivalent !== null && Math.abs(equivalent + waste - used) < 1e-8,
+      "Reconcile output plus waste with input",
+    );
+  const before = structuredClone(b),
+    made = outputs.map((x) => ({
+      ...b,
+      ...x,
+      id: id(),
+      expires: x.expires || b.expires,
+      parent: b.id,
+      pending: undefined,
+      mealEstimate: undefined,
+      code: i === t ? b.code : undefined,
+      cost: b.cost === undefined ? undefined : (b.cost * used) / total,
+    }));
+  if (used === b.quantity) i.batches = i.batches.filter((x) => x !== b);
+  else {
+    if (b.mealEstimate !== undefined) b.mealEstimate *= 1 - used / b.quantity;
+    b.quantity -= used;
+  }
+  t.batches.push(...made);
+  const event = {
+    id: id(),
+    date: today(),
+    description:
+      "Processed " +
+      used +
+      " " +
+      i.unit +
+      " " +
+      i.name +
+      " → " +
+      total +
+      " " +
+      t.unit +
+      " " +
+      t.name,
+  };
+  out.history.push(event);
+  (out.events ??= []).push({
+    ...event,
+    source,
+    target,
+    before,
+    used,
+    waste,
+    made: structuredClone(made),
+  });
+  out.revision++;
+  return out;
 }

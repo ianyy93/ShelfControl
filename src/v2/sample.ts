@@ -180,3 +180,48 @@ export const legacyExample = [
     activityHistory: [{ type: "added", quantity: 2 }],
   },
 ];
+sample.items.push(
+  item("loin", "Whole pork loin", "Meat & Seafood", "kg", [], "manual"),
+  item("wagyu", "Wagyu", "Meat & Seafood", "g", [], "manual"),
+);
+export const market: Purchase = {
+  id: "market",
+  date: sampleReceipt.date,
+  source: "manual",
+  store: "Demo Market",
+  lines: [
+    {
+      ...sampleReceipt.lines[0],
+      id: "weighted",
+      itemId: "carrots",
+      name: "Carrots",
+      purchased: 0.6,
+      purchaseUnit: "kg",
+      unitPrice: 2.99,
+      basis: 1,
+      basisUnit: "kg",
+      currency: "CAD",
+      totalPrice: 1.79,
+      inventoryQuantity: 2,
+      inventoryUnit: "pcs",
+      tags: ["soup"],
+    },
+    ...sample.items.slice(-2).map((i, j) => ({
+      id: i.id + "-line",
+      itemId: i.id,
+      name: i.name,
+      category: i.category,
+      purchased: j ? 800 : 2.4,
+      purchaseUnit: i.unit,
+      inventoryQuantity: j ? 800 : 2.4,
+      inventoryUnit: i.unit,
+      totalPrice: j ? 56 : 24,
+      currency: "CAD",
+      location: "Fridge",
+      label: "Whole",
+      tags: [],
+      pending: j ? "wagyu" : "chops",
+      expires: date,
+    })),
+  ],
+};

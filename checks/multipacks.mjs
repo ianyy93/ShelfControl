@@ -31,7 +31,7 @@ try {
   const url = process.argv[2] || "http://localhost:4173";
   await p.goto(url);
   await click("Inventory");
-  await noodles.locator("summary").click();
+  await noodles.locator(":scope > summary").click();
   await click("Use all", noodles);
   await noodles.getByText("0 packs", { exact: true }).waitFor();
   await begin("Mixed bags");
@@ -49,7 +49,7 @@ try {
   );
   await save();
   await click("Inventory");
-  await noodles.locator("summary").click();
+  await noodles.locator(":scope > summary").click();
   await noodles.getByText("8 packs", { exact: true }).waitFor();
   const first = noodles.locator("section").first();
   await click("Use 1 pack", first);

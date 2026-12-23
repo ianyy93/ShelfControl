@@ -15,6 +15,9 @@ export function transact(edit?: Edit): Promise<State> {
       read.onsuccess = () => {
         try {
           const current = read.result ? upgradeSample(read.result) : sample;
+          for (const i of sample.items.slice(-2))
+            if (!current.items.some((x) => x.id === i.id || x.name === i.name))
+              current.items.push(structuredClone(i));
           next = edit ? edit(current) : current;
           if (edit) store.put(next, 1);
         } catch (error) {

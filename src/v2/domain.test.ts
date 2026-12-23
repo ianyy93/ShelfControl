@@ -145,7 +145,14 @@ it("maps a mocked Worker response without inventing inventory", async () => {
       store: "Demo",
       dateBought: today(),
       items: [
-        { name: "Pork chops", priceQuantity: 1, priceUnit: "tray", price: 9 },
+        {
+          name: "Pork chops",
+          quantity: 1,
+          unit: "tray",
+          priceQuantity: 1,
+          priceUnit: "tray",
+          price: 9,
+        },
       ],
     }),
   );

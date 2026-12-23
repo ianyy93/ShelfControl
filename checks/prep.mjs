@@ -1,0 +1,83 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH,
+});
+try {
+  const p = await browser.newPage({
+    viewport: { width: 375, height: 812 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  p.setDefaultTimeout(8000);
+  const click = (t, x = p) => x.getByText(t, { exact: true }).first().click();
+  const fill = (t, v, x = p) => x.getByLabel(t, { exact: true }).fill(v);
+  await p.goto(process.argv[2] || "http://localhost:4173/ShelfControl.html");
+  await click("Record purchase");
+  await click("Try carrots, loin & Wagyu");
+  await click("Printed price & discount");
+  await p
+    .getByText(/Average ≈ CAD 0.90/)
+    .first()
+    .waitFor();
+  await click("Confirm purchase");
+  await p.getByText(/Purchase recorded/).waitFor();
+  await click("Inventory");
+  for (const [name, values] of [
+    ["Whole pork loin", [4, 5, 5]],
+    ["Wagyu", [250, 300, 250]],
+  ]) {
+    const panel = p
+      .locator("section")
+      .first()
+      .locator("details")
+      .filter({ hasText: "Process now · " + name })
+      .first();
+    await click("Process now · " + name, panel);
+    for (const [j, q] of values.entries()) {
+      if (j) await click("+ Output batch", panel);
+      const f = panel.locator("fieldset").nth(j);
+      await f.locator("input").first().fill(String(q));
+      await fill("label", "Bag " + j, f);
+      await fill("location", j ? "Freezer" : "Fridge", f);
+    }
+    await click("Confirm processing", panel);
+    await p.getByText(/Processed/).waitFor();
+  }
+  await p.getByText("23 pcs", { exact: true }).waitFor();
+  const meat = p
+    .locator("main > details")
+    .filter({ hasText: "Wagyu" })
+    .filter({ has: p.getByText("800 g", { exact: true }) });
+  await meat.locator(":scope > summary").click();
+  await click("Use all", meat.locator("section").nth(1));
+  await p.getByText("500 g", { exact: true }).waitFor();
+  await click("Record purchase");
+  await fill("Store", "Demo");
+  await p.getByLabel("Match").selectOption("noodles");
+  await click("3-pack");
+  await click("Barcode & product");
+  await fill("UPC-A or EAN", "036000291452");
+  await click("Look up");
+  await fill("Variant & size", "Spicy trio");
+  await fill("Store receipt alias", "NDL03");
+  await click("Confirm purchase");
+  await p.getByText(/Purchase recorded/).waitFor();
+  await click("Inventory");
+  await click("Barcode & product");
+  await fill("UPC-A or EAN", "0036000291452");
+  await click("Look up");
+  await click("List Spicy trio");
+  await p.getByText(/Saved/).waitFor();
+  p.once("dialog", (d) => d.accept());
+  await p.getByText(/Use 1 pack ·/).click();
+  await p.getByText("6 packs", { exact: true }).waitFor();
+  await click("Shopping");
+  await p.getByText(/Instant noodles Spicy trio/).waitFor();
+  assert(
+    await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+  );
+  console.log("PASS processing and catalogue");
+} finally {
+  await browser.close();
+}

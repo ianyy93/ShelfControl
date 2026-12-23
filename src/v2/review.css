@@ -193,3 +193,12 @@ button[aria-pressed="true"] {
   background: #153f35;
   color: white;
 }
+fieldset {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #dae2d8;
+  border-radius: 12px;
+}
+details details {
+  padding: 10px;
+}

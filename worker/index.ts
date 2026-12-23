@@ -99,7 +99,7 @@ export default {
 Rules:
 - category must be one of: Produce, Dairy & Eggs, Meat & Seafood, Pantry, Frozen, Beverages, Snacks, Household, Dog Supplies, Other
 - unit should be 'pcs' for counted items or a standard weight/volume unit when clear
-- if a price is per kg/L/each, fill unitPrice / priceQuantity / priceUnit
+- quantity and unit are as sold. price is net line total. Record printed unitPrice per priceQuantity priceUnit separately, currency ISO code and positive line discount when shown. Flag uncertain values with uncertain=true. Never infer counts from weight.
 - keep names clean and short
 - do not include explanations or markdown`;
 
@@ -125,7 +125,7 @@ Rules:
                       unit: { type: Type.STRING },
                       category: { type: Type.STRING },
                       price: { type: Type.NUMBER },
-                      unitPrice: { type: Type.NUMBER },
+                      currency:{type:Type.STRING},discount:{type:Type.NUMBER},uncertain:{type:Type.BOOLEAN},unitPrice: { type: Type.NUMBER },
                       priceQuantity: { type: Type.NUMBER },
                       priceUnit: { type: Type.STRING },
                       notes: { type: Type.STRING },

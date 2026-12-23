@@ -1,3 +1,4 @@
+import { findAlias } from "./domain";
 // Future authenticated host only. No Firebase initialization or migration here.
 import { runTransaction, type DocumentReference } from "firebase/firestore";
 import {
@@ -39,14 +40,26 @@ export async function scan(file: File, s: State): Promise<Purchase> {
     date: data.dateBought || "",
     original: data,
     lines: data.items.map((line: any) => {
-      const item = s.items.find((i) => normal(i.name) === normal(line.name));
+      const sku = findAlias(s, data.store || "", line.name);
+      const item = s.items.find((i) =>
+        sku ? i.id === sku.itemId : normal(i.name) === normal(line.name),
+      );
       return {
         id: id(),
         itemId: item?.id ?? id(),
-        name: line.name,
+        name: item?.name || line.name,
+        alias: line.name,
+        code: sku?.code,
+        variant: sku?.variant,
+        unitPrice: line.unitPrice,
+        basis: line.priceQuantity,
+        basisUnit: line.priceUnit,
+        currency: line.currency,
+        discount: line.discount,
+        uncertain: line.uncertain,
         category: item?.category ?? categoryFromLegacy(line.category || ""),
-        purchased: line.priceQuantity ?? line.quantity,
-        purchaseUnit: line.priceUnit || line.unit || "",
+        purchased: line.quantity ?? 0,
+        purchaseUnit: line.unit || "",
         totalPrice: line.price,
         inventoryQuantity: null,
         inventoryUnit: item?.unit || "",

@@ -1,3 +1,5 @@
+import { Code, Process, Pricing, Units } from "./Tools";
+import { market } from "./sample";
 import { useEffect, useState } from "react";
 import {
   ShoppingBasket,
@@ -78,7 +80,14 @@ export default function Review() {
         ) : tab === 1 ? (
           <Inventory s={s} save={save} />
         ) : tab === 2 ? (
-          <PurchaseForm s={s} save={save} />
+          <PurchaseForm
+            s={s}
+            save={save}
+            onPrep={() => {
+              go(1);
+              scrollTo(0, 0);
+            }}
+          />
         ) : (
           <>
             <h2>Receipts & prices</h2>
@@ -103,6 +112,10 @@ export default function Review() {
                 <pre>{JSON.stringify(p, null, 2)}</pre>
               </details>
             ))}
+            <details>
+              <summary>Processing & consumption records</summary>
+              <pre>{JSON.stringify(s.events || [], null, 2)}</pre>
+            </details>
             <h2>Activity</h2>
             {s.history
               .slice()
@@ -217,11 +230,16 @@ function Shopping({ s, save }: Props) {
         .filter((i) => i.shopping > 0)
         .map((i) => (
           <article key={i.id}>
-            {i.name} · {fmt(i.shopping)} {i.shoppingUnit || i.unit}
+            {i.name}{" "}
+            {s.products?.find((x) => x.code === i.requestedCode)?.variant} ·{" "}
+            {fmt(i.shopping)} {i.shoppingUnit || i.unit}
             <button
               onClick={() =>
                 save(
-                  editItem(i.id, "Removed from list", (x) => (x.shopping = 0)),
+                  editItem(i.id, "Removed from list", (x) => {
+                    x.shopping = 0;
+                    delete x.requestedCode;
+                  }),
                 )
               }
             >
@@ -337,7 +355,11 @@ function Shopping({ s, save }: Props) {
             {fmt(w.meals)} meals covered · {fmt(w.gap)} more needed{" "}
             {w.unknown > 0 && "· Check unknown batches"}
           </p>
-          {w.gap > 0 &&
+          {w.pending && (
+            <p>Review pending preparation before shopping. Yield unknown.</p>
+          )}
+          {!w.pending &&
+            w.gap > 0 &&
             s.items
               .filter((i) => i.category === w.category && i.policy === "weekly")
               .map((i) => (
@@ -397,6 +419,22 @@ function Inventory({ s, save }: Props) {
   );
   return (
     <>
+      {s.items.some((i) => i.batches.some((b) => b.pending)) && (
+        <section>
+          <h2>Pending preparation</h2>
+          {s.items.map((i) =>
+            i.batches
+              .filter((b) => b.pending)
+              .map((b) => (
+                <div key={b.id}>
+                  {b.quantity ?? "?"} {i.unit} {i.name} →{" "}
+                  {s.items.find((x) => x.id === b.pending)?.name}
+                  <Process {...{ s, save, i, b }} />
+                </div>
+              )),
+          )}
+        </section>
+      )}
       <div className="row">
         <select
           aria-label="Category"
@@ -445,6 +483,7 @@ function Inventory({ s, save }: Props) {
                   {i.category} · {i.policy}
                 </small>
               </summary>
+              <Units {...{ s, save, i }} />
               {i.unit === "portion" && (
                 <small>One prep bag counts as one portion.</small>
               )}
@@ -456,6 +495,16 @@ function Inventory({ s, save }: Props) {
                     {b.label || "Loose stock"}
                   </b>
                   <small>
+                    {b.pending && "Pending · "}
+                    {b.cost !== undefined && (
+                      <>
+                        Average ≈ {b.currency}{" "}
+                        {(
+                          Math.round((b.cost + Number.EPSILON) * 100) / 100
+                        ).toFixed(2)}
+                        /{i.unit} ·{" "}
+                      </>
+                    )}
                     {b.location} {b.tags.includes("soup") && "· Soup"}{" "}
                     {b.bought && "· Bought " + b.bought}{" "}
                     {b.expires && "· Expires " + b.expires}
@@ -463,6 +512,7 @@ function Inventory({ s, save }: Props) {
                   {b.quantity === null && (
                     <p>Needs review · Enter the actual amount in {i.unit}.</p>
                   )}
+                  {!b.pending && <Process {...{ s, save, i, b }} />}
                   <form
                     key={JSON.stringify(b)}
                     onSubmit={(e) => {
@@ -619,6 +669,7 @@ function Inventory({ s, save }: Props) {
             </details>
           );
         })}
+      <Code s={s} save={save} />
     </>
   );
 }
@@ -653,11 +704,16 @@ export function PurchaseForm({
   s,
   save,
   scanPhoto,
-}: Props & { scanPhoto?: (file: File, s: State) => Promise<Purchase> }) {
+  onPrep,
+}: Props & {
+  onPrep?: () => void;
+  scanPhoto?: (file: File, s: State) => Promise<Purchase>;
+}) {
   const [p, set] = useState(fresh),
     [error, warn] = useState("");
   return (
     <>
+      <button onClick={() => set(market)}>Try carrots, loin & Wagyu</button>
       {scanPhoto ? (
         <label>
           Scan receipt photo
@@ -716,6 +772,9 @@ export function PurchaseForm({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
+          const now =
+            (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
+            "now";
           const receipt = {
             ...p,
             lines: p.lines.map(({ sameAsStock, ...line }: DraftLine) =>
@@ -730,8 +789,10 @@ export function PurchaseForm({
           };
           if (
             await save((x) => recordPurchase(x, receipt), "Purchase recorded")
-          )
+          ) {
             set(fresh());
+            if (now) onPrep?.();
+          }
         }}
       >
         <label>
@@ -779,6 +840,11 @@ export function PurchaseForm({
           return (
             <section key={l.id}>
               <h2>Item {j + 1}</h2>
+              {l.code && (
+                <small>
+                  {l.variant || "Confirm product variant"} · {l.code}
+                </small>
+              )}
               <div className="row">
                 <label>
                   Match
@@ -794,6 +860,10 @@ export function PurchaseForm({
                               purchaseUnit: "",
                               packsPerBag: undefined,
                             }
+                          : {}),
+                        pending: undefined,
+                        ...(s.products?.some((x) => x.code === l.code)
+                          ? { code: undefined, variant: undefined }
                           : {}),
                         itemId: i?.id || id(),
                         name: i?.name || "",
@@ -1070,6 +1140,25 @@ export function PurchaseForm({
                 </details>
               )}
 
+              <Code {...{ s, save, patch, line: l, store: p.store }} />
+              <Pricing l={l} patch={patch} />
+              <label>
+                Preparation
+                <select
+                  value={l.pending || ""}
+                  onChange={(e) => patch({ pending: e.target.value })}
+                >
+                  <option value="">Ready as purchased</option>
+                  <option value={l.itemId}>Repack this item</option>
+                  {s.items
+                    .filter((i) => i.id !== l.itemId)
+                    .map((i) => (
+                      <option key={i.id} value={i.id}>
+                        Prepare as {i.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
               <details>
                 <summary>Location, label & expiry</summary>
                 <label>
@@ -1114,6 +1203,9 @@ export function PurchaseForm({
         >
           + Line
         </button>
+        {p.lines.some((l) => l.pending) && (
+          <button value="now">Save & process now</button>
+        )}
         <button className="primary">Confirm purchase</button>
         <button type="button" onClick={() => set(fresh())}>
           Clear

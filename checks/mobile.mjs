@@ -52,7 +52,7 @@ try {
     .locator("details")
     .filter({ has: p.locator("summary").filter({ hasText: "Pork chops" }) })
     .first();
-  await pork.locator("summary").click();
+  await pork.locator(":scope > summary").click();
   const tray = pork.locator("section").last();
   await fill("Amount (pcs)", "9", tray);
   await click("Resolve", tray);
@@ -118,7 +118,7 @@ try {
   await click("Confirm purchase");
   await p.getByText(/Purchase recorded/).waitFor();
   await click("Inventory");
-  await p.getByText(/Test tea/).waitFor();
+  await p.locator("summary").filter({ hasText: "Test tea" }).waitFor();
   await click("Record purchase");
   await fill("Store", "Butcher");
   await p.getByLabel("Match").selectOption("bones");
@@ -134,13 +134,15 @@ try {
   await p.getByText("3 portions", { exact: true }).waitFor();
   const bones = p
     .locator("details")
-    .filter({ hasText: "Pork neck bones" })
+    .filter({
+      has: p.locator("summary").filter({ hasText: "Pork neck bones" }),
+    })
     .first();
-  await bones.locator("summary").click();
+  await bones.locator(":scope > summary").click();
   assert(!/kg/.test(await bones.innerText()));
   await click("Use all", bones);
   await bones
-    .locator("summary")
+    .locator(":scope > summary")
     .getByText("2 portions", { exact: true })
     .waitFor();
   await click("History");
