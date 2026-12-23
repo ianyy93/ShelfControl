@@ -1,0 +1,151 @@
+import { createRemoteJWKSet, jwtVerify } from "jose";
+import { handle, Forbidden, Conflict } from "../core";
+import { database } from "./database.mjs";
+import { settings } from "../host/config";
+const keys = createRemoteJWKSet(
+  new URL(
+    "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
+  ),
+  { cacheMaxAge: 300000, timeoutDuration: 5000 },
+);
+export async function authenticate(token, cfg) {
+  const { payload: p } = await jwtVerify(token, keys, {
+    algorithms: ["RS256"],
+    audience: cfg.project,
+    issuer: "https://securetoken.google.com/" + cfg.project,
+    requiredClaims: ["exp", "iat", "sub", "auth_time"],
+  });
+  const now = Math.floor(Date.now() / 1000);
+  if (
+    !cfg.users.includes(p.sub) ||
+    p.aud !== cfg.project ||
+    p.firebase?.sign_in_provider !== "google.com" ||
+    p.email_verified !== true ||
+    ![p.iat, p.auth_time].every(Number.isSafeInteger) ||
+    p.iat > now ||
+    p.auth_time > now ||
+    p.firebase.tenant
+  )
+    throw new Forbidden();
+  const res = await fetch(
+    "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" +
+      cfg.webKey,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken: token }),
+      signal: AbortSignal.timeout(5000),
+      redirect: "error",
+    },
+  );
+  if (!res.ok) throw new Forbidden();
+  const user = (await res.json()).users?.[0];
+  if (
+    user?.localId !== p.sub ||
+    user.disabled ||
+    !user.emailVerified ||
+    !/^\d+$/.test(user.validSince) ||
+    Number(user.validSince) > p.auth_time
+  )
+    throw new Forbidden();
+  return p.sub;
+}
+export function gateway(verify) {
+  let minute = 0,
+    total = 0;
+  const counts = new Map();
+  return {
+    async fetch(req, env) {
+      const deny = (status) =>
+        new Response(null, {
+          status,
+          headers: { "Cache-Control": "no-store" },
+        });
+      const json = (data) =>
+        Response.json(data, {
+          headers: {
+            "Cache-Control": "private,no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      try {
+        const cfg = settings({
+          NODE_ENV: "production",
+          SC_MODE: "isolated-staging",
+          SC_PROJECT: env.SC_PROJECT,
+          GOOGLE_CLOUD_PROJECT: env.SC_PROJECT,
+          SC_USERS: env.SC_USERS,
+          SC_WEB_KEY: env.SC_WEB_KEY,
+          SC_ORIGIN: env.SC_ORIGIN,
+        });
+        const url = new URL(req.url);
+        if (url.origin !== cfg.origin || env.SC_GEMINI_KEY || env.SC_MODEL)
+          return deny(403);
+        if (url.pathname === "/config.json")
+          return json({
+            projectId: cfg.project,
+            authDomain: cfg.project + ".firebaseapp.com",
+            apiKey: cfg.webKey,
+            scan: false,
+          });
+        if (url.pathname !== "/api/household") return deny(404);
+        const h = req.headers,
+          auth = h.get("Authorization");
+        if (
+          req.method !== "POST" ||
+          h.get("Origin") !== cfg.origin ||
+          h.get("Content-Type") !== "application/json" ||
+          !auth?.startsWith("Bearer ")
+        )
+          return deny(403);
+        if (
+          Number(h.get("Content-Length")) > 200000 ||
+          h.has("Content-Encoding")
+        )
+          return deny(413);
+        const windowId = Math.floor(Date.now() / 60000);
+        if (windowId !== minute) {
+          minute = windowId;
+          counts.clear();
+          total = 0;
+        }
+        if (++total > 180) return deny(429);
+        const uid = await verify(auth.slice(7), cfg).catch(() => null);
+        if (!cfg.users.includes(uid)) return deny(403);
+        const used = (counts.get(uid) || 0) + 1;
+        counts.set(uid, used);
+        if (used > 60) return deny(429);
+        const bytes = new Uint8Array(200000);
+        let n = 0;
+        for await (const part of req.body) {
+          if (n + part.length > bytes.length) return deny(413);
+          bytes.set(part, n);
+          n += part.length;
+        }
+        const body = JSON.parse(new TextDecoder().decode(bytes.subarray(0, n)));
+        if (body.action === "lists") {
+          const rows = await env.DB.prepare(
+            "SELECT substr(path,7) id,json_extract(value,'$.name') name FROM docs INDEXED BY households WHERE path GLOB 'lists/*' AND path NOT GLOB 'lists/*/*' AND EXISTS(SELECT 1 FROM json_each(docs.value,'$.members') WHERE value=?) LIMIT 20",
+          )
+            .bind(uid)
+            .all();
+          return json(rows.results);
+        }
+        return json(
+          await handle(database(env.DB), uid, h.get("X-Household") || "", body),
+        );
+      } catch (e) {
+        return deny(
+          e instanceof Forbidden
+            ? 403
+            : e instanceof Conflict
+              ? 409
+              : /D1_|quota/i.test(e.message)
+                ? 503
+                : 400,
+        );
+      }
+    },
+  };
+}
+export default gateway(authenticate);

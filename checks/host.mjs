@@ -1,7 +1,7 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-const dir = "dist/hosted",
+const dir = process.argv[2] || "dist/hosted",
   origin = "https://stage-test.example.invalid";
 for (const file of readdirSync(dir + "/assets").filter((n) =>
   n.endsWith(".js"),

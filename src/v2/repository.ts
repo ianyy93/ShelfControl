@@ -30,7 +30,9 @@ export async function request(
           ? "Access denied"
           : r.status === 409
             ? "Stock changed. Review again."
-            : "Check the entry or connection.",
+            : [429, 503].includes(r.status)
+              ? "Service limit reached. Check History before retrying later."
+              : "Check the entry or connection.",
       ),
       { status: r.status },
     );
@@ -131,14 +133,19 @@ export function household(
       let active = true;
       if (polling) {
         let timer: ReturnType<typeof setTimeout>;
+        let since: number | undefined;
         async function refresh() {
           try {
-            const s = await read();
-            if (active) ok(s);
+            const s = await call({ action: "read", since });
+            if (active && !s.unchanged) {
+              since = s.revision;
+              ok(s);
+            }
           } catch (e) {
+            since = undefined;
             if (active) fail(e as Error);
           }
-          if (active) timer = setTimeout(refresh, 30000);
+          if (active) timer = setTimeout(refresh, 60000);
         }
         void refresh();
         return () => {

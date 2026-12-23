@@ -1,3 +1,5 @@
+**Strict no-cost decision** — Use [FREE.md](FREE.md) for the current candidate. The Node host below is reference only. No billing or provisioning is approved.
+
 # Isolated hosted rehearsal
 
 Approval is required before provisioning or configuring anything. Use synthetic household and receipt data only. Never reuse the active project's Firebase configuration, domain, API, OAuth client, service identity, security rules or tunnel route. This package has no production migration entry point.

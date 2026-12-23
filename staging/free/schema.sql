@@ -1,0 +1,3 @@
+CREATE TABLE IF NOT EXISTS epochs(house TEXT PRIMARY KEY, version INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS docs(path TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS households ON docs(path) WHERE path GLOB 'lists/*' AND path NOT GLOB 'lists/*/*';

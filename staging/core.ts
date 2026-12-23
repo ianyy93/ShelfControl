@@ -174,6 +174,15 @@ export async function handle(
         return {};
       }
       if (body.action === "authorize") return {};
+      if (body.action === "read" && Number.isSafeInteger(body.since)) {
+        const h = await tx.get(head(list));
+        if (
+          h.get("active") &&
+          h.get("version") === 3 &&
+          h.get("revision") === body.since
+        )
+          return { unchanged: true };
+      }
       const { state, buffers } = await load(tx, list);
       if (body.action === "draft")
         return assistant(JSON.stringify(body.receipt), state);
