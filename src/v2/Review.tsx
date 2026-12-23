@@ -1,3 +1,4 @@
+import type { Repository } from "./repository";
 import { Setting, Action, ListUnit } from "./Consume";
 import {
   suggestAction,
@@ -47,15 +48,31 @@ const fmt = (n: number) => +n.toFixed(3);
 const val = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 type Save = (edit: Edit, message?: string) => Promise<boolean>;
 const tabs = ["Shopping", "Inventory", "Record purchase", "History"];
-export default function Review() {
+export default function Review({
+  repo,
+  scanner,
+}: {
+  key?: string;
+  repo?: Repository;
+  scanner?: (file: File, s: State) => Promise<Purchase>;
+} = {}) {
+  const [ready, start] = useState(!repo);
+  const apply = (next: State) => {
+    set((old: State) => (next.revision >= old.revision ? next : old));
+    start(true);
+  };
+
   const [s, set] = useState(sample),
     [tab, go] = useState(0),
     [msg, say] = useState("");
   const save: Save = async (edit, message = "Saved") => {
     try {
-      const next = await transact(edit);
-      set(next);
-      channel.postMessage(1);
+      const next = repo ? await repo.commit(id(), edit) : await transact(edit);
+      if (repo) apply(next);
+      else {
+        set(next);
+        channel.postMessage(1);
+      }
       say(message);
       return true;
     } catch (e) {
@@ -64,6 +81,11 @@ export default function Review() {
     }
   };
   useEffect(() => {
+    if (repo)
+      return repo.subscribe(apply, (e) => {
+        start(false);
+        say(e.message);
+      });
     const refresh = () =>
       transact()
         .then(set)
@@ -73,14 +95,16 @@ export default function Review() {
     return () => {
       channel.onmessage = null;
     };
-  }, []);
+  }, [repo]);
+  if (!ready)
+    return <main role="status">{msg || "Connecting to household…"}</main>;
   return (
     <>
       <header>
         <strong>
           <img src="/shelf-192.png" width="42" alt="" /> ShelfControl
         </strong>
-        <small>PRIVATE SAMPLE · Offline</small>
+        <small>{repo?.label ?? "PRIVATE SAMPLE · Offline"}</small>
       </header>
       <main>
         <datalist id="units">
@@ -100,12 +124,65 @@ export default function Review() {
           ))}
         </datalist>
         <h1>{tabs[tab]}</h1>
+        {repo &&
+          tab === 1 &&
+          s.items.some(
+            (i) => i.legacy && (i.category === "Other" || stock(i).unknown),
+          ) && (
+            <section>
+              <h2>Review imported items</h2>
+              <small>
+                Check the original data. Resolve unknown quantities on each
+                batch only after confirming its unit.
+              </small>
+              {s.items
+                .filter(
+                  (i) =>
+                    i.legacy && (i.category === "Other" || stock(i).unknown),
+                )
+                .map((i) => (
+                  <details key={i.id}>
+                    <summary>
+                      {i.name} · {i.category}
+                    </summary>
+                    <pre>{JSON.stringify(i.legacy, null, 2)}</pre>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const category = val(
+                          new FormData(e.currentTarget),
+                          "category",
+                        ) as Item["category"];
+                        save(
+                          editItem(
+                            i.id,
+                            "Reviewed category",
+                            (x) => (x.category = category),
+                          ),
+                        );
+                      }}
+                    >
+                      <label>
+                        Confirmed category
+                        <select name="category" defaultValue={i.category}>
+                          {categories.map((c) => (
+                            <option key={c}>{c}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <button>Confirm category</button>
+                    </form>
+                  </details>
+                ))}
+            </section>
+          )}
         {tab === 0 ? (
           <Shopping s={s} save={save} />
         ) : tab === 1 ? (
           <Inventory s={s} save={save} />
         ) : tab === 2 ? (
           <PurchaseForm
+            scanPhoto={scanner}
             s={s}
             save={save}
             onPrep={() => {
@@ -150,19 +227,24 @@ export default function Review() {
                   {h.date} · {h.description}
                 </p>
               ))}
-            <details>
-              <summary>Migration dry run · sample only</summary>Market greens
-              needs category and quantity review. Two packages have no known
-              weight.<pre>{JSON.stringify(dryRun(legacyExample), null, 2)}</pre>
-            </details>
-            <button
-              onClick={() =>
-                confirm("Reset only this sample?") &&
-                save((x) => ({ ...sample, revision: x.revision + 1 }))
-              }
-            >
-              Reset sample
-            </button>
+            {!repo && (
+              <>
+                <details>
+                  <summary>Migration dry run · sample only</summary>Market
+                  greens needs category and quantity review. Two packages have
+                  no known weight.
+                  <pre>{JSON.stringify(dryRun(legacyExample), null, 2)}</pre>
+                </details>
+                <button
+                  onClick={() =>
+                    confirm("Reset only this sample?") &&
+                    save((x) => ({ ...sample, revision: x.revision + 1 }))
+                  }
+                >
+                  Reset sample
+                </button>
+              </>
+            )}
           </>
         )}
       </main>
@@ -198,8 +280,8 @@ function Shopping({ s, save }: Props) {
   const r = recommendations(s, today());
   const [categoryChoice, setCategory] = useState<Item["category"]>("Other"),
     [reset, resetForm] = useState(0);
-  const [key, pick] = useState(s.items[0].id);
-  const item = s.items.find((i) => i.id === key)!;
+  const [key, pick] = useState(s.items[0]?.id);
+  const item = s.items.find((i) => i.id === key) ?? s.items[0];
   const add = (i: Item, n: number) =>
     save(
       editItem(i.id, "Listed", (x) => {
@@ -274,36 +356,38 @@ function Shopping({ s, save }: Props) {
             </button>
           </article>
         ))}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          add(item, +val(new FormData(e.currentTarget), "count"));
-        }}
-      >
-        <select
-          aria-label="List item"
-          value={key}
-          onChange={(e) => pick(e.target.value)}
+      {item && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            add(item, +val(new FormData(e.currentTarget), "count"));
+          }}
         >
-          {s.items.map((i) => (
-            <option key={i.id} value={i.id}>
-              {i.name}
-            </option>
-          ))}
-        </select>
-        <label>
-          {item.unit}
-          <input
-            required
-            type="number"
-            name="count"
-            min=".001"
-            step="any"
-            defaultValue="1"
-          />
-        </label>
-        <button>Add</button>
-      </form>
+          <select
+            aria-label="List item"
+            value={key}
+            onChange={(e) => pick(e.target.value)}
+          >
+            {s.items.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.name}
+              </option>
+            ))}
+          </select>
+          <label>
+            {item.unit}
+            <input
+              required
+              type="number"
+              name="count"
+              min=".001"
+              step="any"
+              defaultValue="1"
+            />
+          </label>
+          <button>Add</button>
+        </form>
+      )}
       <details>
         <summary>Add a new item to my list</summary>
         <form
@@ -797,7 +881,9 @@ export function PurchaseForm({
     [error, warn] = useState("");
   return (
     <>
-      <button onClick={() => set(market)}>Try carrots, loin & Wagyu</button>
+      {!scanPhoto && (
+        <button onClick={() => set(market)}>Try carrots, loin & Wagyu</button>
+      )}
       {scanPhoto ? (
         <label>
           Scan receipt photo
@@ -844,7 +930,27 @@ export function PurchaseForm({
             aria-label="Assistant JSON"
             name="json"
             defaultValue={JSON.stringify(
-              { ...sampleReceipt, id: "assistant-example", receiptRef: "A-02" },
+              scanPhoto
+                ? {
+                    id: "demo-import",
+                    store: "Demo",
+                    date: today(),
+                    lines: [
+                      {
+                        name: "Instant noodles",
+                        purchased: 1,
+                        purchaseUnit: "bag",
+                        inventoryQuantity: 4,
+                        inventoryUnit: "pack",
+                        packsPerBag: 4,
+                      },
+                    ],
+                  }
+                : {
+                    ...sampleReceipt,
+                    id: "assistant-example",
+                    receiptRef: "A-02",
+                  },
               null,
               2,
             )}

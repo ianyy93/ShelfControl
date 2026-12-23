@@ -1,25 +1,14 @@
 import { findAlias } from "./domain";
-// Future authenticated host only. No Firebase initialization or migration here.
-import { runTransaction, type DocumentReference } from "firebase/firestore";
 import {
   id,
   normal,
   categoryFromLegacy,
-  type Edit,
   type State,
   type Purchase,
 } from "./domain";
-export function commitHousehold(ref: DocumentReference, edit: Edit) {
-  return runTransaction(ref.firestore, async (tx) => {
-    const snapshot = await tx.get(ref);
-    if (!snapshot.exists() || snapshot.get("version") !== 2)
-      throw Error("Household not upgraded");
-    const next = edit(snapshot.get("state") as State);
-    tx.update(ref, { state: JSON.parse(JSON.stringify(next)) });
-    return next;
-  });
-}
 export async function scan(file: File, s: State): Promise<Purchase> {
+  if (!file.type.startsWith("image/") || file.size > 6000000)
+    throw Error("Choose a receipt image up to 6 MB");
   const image = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",")[1]);

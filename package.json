@@ -10,7 +10,11 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit && eslint .",
     "lint:rules": "eslint firestore.rules",
-    "test": "vitest run"
+    "test": "vitest run",
+    "stage:build": "vite build --mode emulator --outDir dist/stage",
+    "stage:preview": "vite preview --mode emulator --outDir dist/stage --port 4180 --strictPort",
+    "stage:seed": "tsx staging/seed.ts seed",
+    "stage:check": "tsx staging/clients.ts && tsx staging/seed.ts verify-rollback && node checks/staging.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",

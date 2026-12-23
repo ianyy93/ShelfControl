@@ -1,5 +1,6 @@
 # ShelfControl review
 
+For the isolated Firebase integration, see [STAGING.md](STAGING.md). Install the staging dependencies with `npm ci --prefix staging` before typechecking. The following review instructions describe the default offline build.
 The root route on this branch is a synthetic-only review app. Keep it off production. Use npm ci, npm run build and npx vite preview. Run npm test and npx tsc --noEmit. With Chromium installed, run CHROMIUM_PATH=/usr/bin/chromium node checks/mobile.mjs against localhost port 4173. Run node offline.mjs after building to package the static client as ShelfControl.html. Download and open in a modern browser with IndexedDB enabled. History includes Reset sample. Storage is local to the browser and origin. Use only synthetic receipts.
 
 Record purchase accepts manual lines, a sample scan, or JSON. Example assistant input
