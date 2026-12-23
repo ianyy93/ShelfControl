@@ -1,0 +1,19 @@
+# ShelfControl review
+
+The root route on this branch is a synthetic-only review app. Keep it off production. Use npm ci, npm run build and npx vite preview. Run npm test and npx tsc --noEmit. With Chromium installed, run CHROMIUM_PATH=/usr/bin/chromium node checks/mobile.mjs against localhost port 4173. Run node offline.mjs after building to package the static client as ShelfControl.html. Download and open in a modern browser with IndexedDB enabled. History includes Reset sample. Storage is local to the browser and origin. Use only synthetic receipts.
+
+Record purchase accepts manual lines, a sample scan, or JSON. Example assistant input
+
+```json
+{"id":"demo-42","store":"Sample","date":"2026-01-10","lines":[{"name":"Pork chops","purchaseUnit":"tray","purchased":1,"inventoryQuantity":null,"totalPrice":12}]}
+```
+
+Resolve the unknown tray in Inventory with 9 pcs. Enter 4, a label and freezer location, then split. The remaining 5 keep their original label until edited. Batch meals are estimates for all remaining contents. Weekly reserves reduce coverage proportionally. Expiry review includes stock expiring before or on the next shop. Today's coverage excludes already expired stock. Soup assignments persist until removed or consumed. Identical store, day and lines are conservatively blocked even with distinct references.
+
+## Before any rollout
+
+The legacy App and its Google sign-in and household subscriptions remain in source. No live host or upgrade switch is enabled. The optional PurchaseForm scanPhoto callback can receive integration.scan for the existing Worker. The original parsed response is retained, not image bytes. Assistant imports are reviewed locally. No plugin network API is available.
+
+The Firestore transaction adapter expects an already provisioned, authorized version 2 household document. It is intentionally never called by the sample. Current rules and legacy item documents do not provision that document. Before release design bounded receipt and history storage (the prototype snapshot faces the Firestore document limit), wire authenticated subscriptions, verify membership and concurrent edits in emulators and staging, and validate Worker output and price semantics with consent. Test real device installation after clearing stale icons. Keep plugin authorization and idempotent server requests for a separate review.
+
+dryRun accepts legacy grocery item rows only. It retains original fields on legacy, including price and activity arrays. Resolve flagged categories, package amounts, mixed units, outstanding unprocessed quantities and restock targets before any write. No migration writer is included. Review backups and a rollback plan first.

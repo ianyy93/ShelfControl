@@ -1,0 +1,191 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font: 16px/1.45 system-ui;
+  color: #153f35;
+  background: #faf9f4;
+  overflow-wrap: anywhere;
+}
+header,
+nav,
+article,
+strong {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+header {
+  background: #153f35;
+  color: white;
+  padding: 12px max(4%, calc(50% - 330px));
+}
+strong {
+  font-size: 19px;
+  letter-spacing: -0.6px;
+}
+small,
+label {
+  display: block;
+  font-size: 13px;
+  font-weight: 550;
+  color: #53685f;
+}
+header small {
+  color: #d0eeae;
+  font-size: 11px;
+  text-align: right;
+}
+main {
+  max-width: 700px;
+  margin: auto;
+  padding: 10px 16px 170px;
+}
+h1 {
+  font: bold 38px Georgia;
+  margin: 16px 0;
+}
+h2 {
+  font-size: 18px;
+  margin: 24px 0 10px;
+}
+section,
+article,
+details,
+.hero {
+  background: white;
+  border: 1px solid #dae2d8;
+  border-radius: 16px;
+  padding: 15px;
+  margin: 10px 0;
+  width: 100%;
+}
+section section,
+details section {
+  background: #f7f8f2;
+}
+section h2 {
+  margin-top: 0;
+}
+summary {
+  cursor: pointer;
+  font-weight: 650;
+  min-height: 38px;
+}
+summary b {
+  float: right;
+  color: #206149;
+}
+form,
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+.row > *,
+form > label {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.hero {
+  background: #184e40;
+  border: none;
+}
+.hero label {
+  color: white;
+  flex: 1 1 60px;
+}
+.hero label:first-child {
+  flex-basis: 145px;
+}
+input,
+textarea,
+select,
+button {
+  font: inherit;
+  font-size: 16px;
+  border: 1px solid #cbd7ce;
+  border-radius: 10px;
+  color: #163d32;
+  background: white;
+  padding: 9px;
+  min-height: 44px;
+  max-width: 100%;
+  min-width: 0;
+}
+input,
+textarea,
+label select {
+  width: 100%;
+  display: block;
+  margin-top: 4px;
+}
+textarea {
+  height: 160px;
+}
+input[type="checkbox"] {
+  display: inline;
+  width: 22px;
+  vertical-align: middle;
+}
+button {
+  background: #e1eedf;
+  border: none;
+  font-weight: 650;
+  font-size: 14px;
+  cursor: pointer;
+  padding: 10px 14px;
+}
+button:hover,
+.hero button {
+  background: #ffe0a8;
+}
+.primary,
+.toast {
+  background: #153f35;
+  color: white;
+}
+.primary:hover,
+.toast:hover {
+  background: #226650;
+}
+section button {
+  margin: 3px;
+}
+nav,
+.toast {
+  position: fixed;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(100%, 700px);
+  box-shadow: 0 -4px 24px #153f3512;
+}
+nav {
+  background: white;
+  padding: 8px 4px calc(8px + env(safe-area-inset-bottom));
+  gap: 0;
+}
+nav button {
+  background: white;
+  font-size: 12px;
+  padding: 6px;
+  flex: 1;
+}
+nav svg {
+  display: block;
+  margin: auto auto 5px;
+}
+nav [aria-current] {
+  background: #e1eedf;
+}
+.toast {
+  bottom: calc(95px + env(safe-area-inset-bottom));
+  width: min(94%, 640px);
+}
+pre {
+  white-space: pre-wrap;
+}

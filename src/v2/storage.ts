@@ -1,0 +1,35 @@
+import type { Edit, State } from "./domain";
+import { sample } from "./sample";
+// Re-read inside the exclusive transaction. Never persist a rendered snapshot.
+export function transact(edit?: Edit): Promise<State> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("shelf-synthetic-v2", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("sample");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result,
+        tx = db.transaction("sample", "readwrite"),
+        store = tx.objectStore("sample"),
+        read = store.get(1);
+      let next: State;
+      read.onsuccess = () => {
+        try {
+          const current = read.result ?? sample;
+          next = edit ? edit(current) : current;
+          if (edit) store.put(next, 1);
+        } catch (error) {
+          tx.abort();
+          reject(error);
+        }
+      };
+      tx.oncomplete = () => {
+        db.close();
+        resolve(next);
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error);
+      };
+    };
+  });
+}

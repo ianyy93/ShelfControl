@@ -1,0 +1,184 @@
+import { it, expect, vi } from "vitest";
+import {
+  assistant,
+  changeBatch,
+  convert,
+  coverage,
+  dryRun,
+  recordPurchase,
+  recommendations,
+  stock,
+  today,
+  validatePurchase,
+} from "./domain";
+import { sample, sampleReceipt, legacyExample } from "./sample";
+import { scan } from "./integration";
+import sharp from "sharp";
+import manifest from "../../public/manifest.json";
+it("retains the receipt and purchase links through resolution, split, move and use", () => {
+  let s = recordPurchase(sample, sampleReceipt);
+  const pork = () => s.items.find((i) => i.id === "chops")!;
+  expect(stock(pork())).toEqual({ quantity: 9, unknown: 1 });
+  s = changeBatch(s, "chops", "demo-line-2", {
+    kind: "resolve",
+    quantity: 9,
+    unit: "pcs",
+  });
+  s = changeBatch(s, "chops", "demo-line-2", {
+    kind: "split",
+    quantity: 4,
+    newId: "new",
+    label: "Bag A",
+    location: "Freezer",
+  });
+  expect(
+    pork()
+      .batches.slice(-2)
+      .map((b) => [b.quantity, b.purchaseId]),
+  ).toEqual([
+    [5, sampleReceipt.id],
+    [4, sampleReceipt.id],
+  ]);
+  s = changeBatch(s, "chops", "new", { kind: "move", location: "Fridge" });
+  expect(pork().batches.at(-1)?.location).toBe("Fridge");
+  s = changeBatch(s, "chops", "new", { kind: "consume", quantity: null });
+  expect(stock(pork()).quantity).toBe(14);
+  expect(s.purchases).toEqual([sampleReceipt]);
+  expect(() =>
+    changeBatch(s, "chops", "new", { kind: "consume", quantity: null }),
+  ).toThrow();
+});
+it("does not infer packs or reduce mismatched shopping units", () => {
+  expect(convert(2, "pack", "pcs")).toBeNull();
+  const s = structuredClone(sample);
+  s.items[0].shopping = 3;
+  s.items[0].shoppingUnit = "bag";
+  s.items[2].shopping = 9;
+  expect(
+    recordPurchase(s, sampleReceipt)
+      .items.map((i) => i.shopping)
+      .slice(0, 3),
+  ).toEqual([3, 0, 9]);
+  s.items[0].shoppingUnit = "heads";
+  expect(recordPurchase(s, sampleReceipt).items[0].shopping).toBe(2);
+});
+it("rejects duplicate keys, reordered lines and reused references atomically", () => {
+  const s = recordPurchase(sample, sampleReceipt);
+  const lines = sampleReceipt.lines
+    .map((l) => ({ ...l, id: l.id + "x" }))
+    .reverse();
+  for (const patch of [
+    { id: "new", lines, receiptRef: undefined },
+    { id: "new", lines: lines.slice(1) },
+    { lines: lines.slice(1), receiptRef: "new" },
+  ])
+    expect(() => recordPurchase(s, { ...sampleReceipt, ...patch })).toThrow(
+      /duplicate/,
+    );
+  expect(s.revision).toBe(1);
+});
+it("excludes soup and expired batches, preserves fractional estimates", () => {
+  const s = structuredClone(sample);
+  s.items[0].batches[0].mealEstimate = 2;
+  expect(coverage(s.items, "Vegetables", today()).meals).toBe(3);
+  s.items[1].batches[0].expires = "2020-01-01";
+  const next = changeBatch(s, "cabbage", "cab1", {
+    kind: "consume",
+    quantity: 0.5,
+  });
+  const r = recommendations(next, today());
+  expect(r.weekly[0].gap).toBe(4);
+  expect(r.soups).toHaveLength(2);
+  expect(r.expiring).toHaveLength(2);
+  expect(r.reserves.find((x) => x.item.id === "noodles")?.gap).toBe(2);
+});
+it("preserves legacy data, flags ambiguous categories and never invents counts", () => {
+  const rows = [
+    ...legacyExample,
+    {
+      category: "Pantry",
+      name: "Dry",
+      inventoryEntries: [{ quantity: 3, unit: "pcs" }],
+    },
+    {
+      name: "Food",
+      category: "Frozen",
+      inventoryEntries: [{ quantity: 2, unit: "g", amount: 250 }],
+    },
+  ];
+  const r = dryRun(rows);
+  expect(r.version).toBe(2);
+  expect(r.review).toEqual(["Market greens", "Dry", "Food"]);
+  expect(r.items.map((i) => i.legacy)).toEqual(rows);
+  expect(r.items.map((i) => i.batches[0].quantity)).toEqual([null, null, 500]);
+});
+it("uses the same validation for assistant and manual drafts", () => {
+  const p = assistant(JSON.stringify(sampleReceipt), sample);
+  expect(p.source).toBe("assistant");
+  expect(recordPurchase(sample, p).purchases).toHaveLength(1);
+  expect(() =>
+    assistant(JSON.stringify({ ...p, date: "2025-02-30" }), sample),
+  ).toThrow();
+  expect(() =>
+    validatePurchase(
+      { ...p, lines: [{ ...p.lines[0], inventoryQuantity: -1 }] },
+      sample,
+    ),
+  ).toThrow();
+});
+it("maps a mocked Worker response without inventing inventory", async () => {
+  vi.stubGlobal(
+    "FileReader",
+    class {
+      result = "data:image/png;base64,AA";
+      onload!: () => void;
+      readAsDataURL() {
+        this.onload();
+      }
+    },
+  );
+  const request = vi
+    .fn()
+    .mockResolvedValue(
+      Response.json({
+        store: "Demo",
+        dateBought: today(),
+        items: [
+          { name: "Pork chops", priceQuantity: 1, priceUnit: "tray", price: 9 },
+        ],
+      }),
+    );
+  vi.stubGlobal("fetch", request);
+  try {
+    const p = await scan(
+      new File([], "demo.png", { type: "image/png" }),
+      sample,
+    );
+    expect(request).toHaveBeenCalledOnce();
+    expect(p.lines[0]).toMatchObject({
+      itemId: "chops",
+      inventoryQuantity: null,
+      inventoryUnit: "pcs",
+      totalPrice: 9,
+    });
+    validatePurchase(p, sample);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+it("decodes every manifest and Apple PNG at declared size", async () => {
+  expect(manifest.icons.map((i) => i.purpose)).toContain("maskable");
+  for (const i of [
+    ...manifest.icons,
+    { src: "/shelf-180.png", sizes: "180x180" },
+  ]) {
+    const m = await sharp("public" + i.src).metadata();
+    expect(m.format).toBe("png");
+    expect(m.width + "x" + m.height).toBe(i.sizes);
+  }
+});
+it("keeps weekly reserves out of ordinary coverage", () => {
+  const s = structuredClone(sample);
+  s.items[0].reserve = 0.5;
+  expect(coverage(s.items, "Vegetables", today()).meals).toBe(2);
+});

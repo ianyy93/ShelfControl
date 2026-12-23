@@ -1,0 +1,883 @@
+import { useEffect, useState } from "react";
+import {
+  ShoppingBasket,
+  PackageOpen,
+  ReceiptText,
+  History,
+} from "lucide-react";
+import { sample, sampleReceipt, legacyExample } from "./sample";
+import { transact } from "./storage";
+import {
+  categories,
+  stock,
+  recommendations,
+  changeBatch,
+  recordPurchase,
+  assistant,
+  id,
+  today,
+  dryRun,
+  editItem,
+  type State,
+  type Edit,
+  type Item,
+  type Purchase,
+  type PurchaseLine,
+} from "./domain";
+import "./review.css";
+const channel = new BroadcastChannel("shelf-sample");
+const fmt = (n: number) => +n.toFixed(3);
+const val = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+type Save = (edit: Edit, message?: string) => Promise<boolean>;
+const tabs = ["Shopping", "Inventory", "Record purchase", "History"];
+export default function Review() {
+  const [s, set] = useState(sample),
+    [tab, go] = useState(0),
+    [msg, say] = useState("");
+  const save: Save = async (edit, message = "Saved") => {
+    try {
+      const next = await transact(edit);
+      set(next);
+      channel.postMessage(1);
+      say(message);
+      return true;
+    } catch (e) {
+      say(String(e));
+      return false;
+    }
+  };
+  useEffect(() => {
+    const refresh = () =>
+      transact()
+        .then(set)
+        .catch((e) => say(String(e)));
+    refresh();
+    channel.onmessage = refresh;
+    return () => {
+      channel.onmessage = null;
+    };
+  }, []);
+  return (
+    <>
+      <header>
+        <strong>
+          <img src="/shelf-192.png" width="42" alt="" /> ShelfControl
+        </strong>
+        <small>PRIVATE SAMPLE · Offline</small>
+      </header>
+      <main>
+        <h1>{tabs[tab]}</h1>
+        {tab === 0 ? (
+          <Shopping s={s} save={save} />
+        ) : tab === 1 ? (
+          <Inventory s={s} save={save} />
+        ) : tab === 2 ? (
+          <PurchaseForm s={s} save={save} />
+        ) : (
+          <>
+            <h2>Receipts & prices</h2>
+            {s.purchases.map((p) => (
+              <details key={p.id}>
+                <summary>
+                  {p.store} · {p.date}
+                </summary>
+                {p.lines.map((l) => (
+                  <p key={l.id}>
+                    {l.name} · {l.purchased} {l.purchaseUnit} ·{" "}
+                    {l.totalPrice?.toFixed(2) ?? "No price"}
+                  </p>
+                ))}
+                <pre>{JSON.stringify(p, null, 2)}</pre>
+              </details>
+            ))}
+            <h2>Activity</h2>
+            {s.history
+              .slice()
+              .reverse()
+              .map((h) => (
+                <p key={h.id}>
+                  {h.date} · {h.description}
+                </p>
+              ))}
+            <details>
+              <summary>Migration dry run · sample only</summary>Market greens
+              needs category and quantity review. Two packages have no known
+              weight.<pre>{JSON.stringify(dryRun(legacyExample), null, 2)}</pre>
+            </details>
+            <button
+              onClick={() =>
+                confirm("Reset only this sample?") &&
+                save((x) => ({ ...sample, revision: x.revision + 1 }))
+              }
+            >
+              Reset sample
+            </button>
+          </>
+        )}
+      </main>
+      {msg && (
+        <button className="toast" role="status" onClick={() => say("")}>
+          {msg} ×
+        </button>
+      )}
+      <nav>
+        {tabs.map((t, i) => {
+          const Icon = [ShoppingBasket, PackageOpen, ReceiptText, History][i];
+          return (
+            <button
+              key={t}
+              aria-current={tab === i ? "page" : undefined}
+              onClick={() => {
+                go(i);
+                say("");
+                scrollTo(0, 0);
+              }}
+            >
+              <Icon size={21} />
+              {t}
+            </button>
+          );
+        })}
+      </nav>
+    </>
+  );
+}
+type Props = { s: State; save: Save };
+function Shopping({ s, save }: Props) {
+  const r = recommendations(s, today());
+  const [key, pick] = useState(s.items[0].id);
+  const item = s.items.find((i) => i.id === key)!;
+  const add = (i: Item, n: number) =>
+    save(
+      editItem(i.id, "Listed", (x) => {
+        if (x.shopping && x.shoppingUnit && x.shoppingUnit !== x.unit)
+          throw Error("Review list unit");
+        x.shoppingUnit = x.unit;
+        x.shopping += n;
+      }),
+      "Added to list",
+    );
+  return (
+    <>
+      <form
+        className="hero"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const f = new FormData(e.currentTarget);
+          save((x) => ({
+            ...x,
+            revision: x.revision + 1,
+            nextShop: val(f, "date"),
+            plannedMeals: +val(f, "meals"),
+            plannedSoups: +val(f, "soups"),
+          }));
+        }}
+      >
+        <label>
+          Next shop
+          <input name="date" type="date" required defaultValue={s.nextShop} />
+        </label>
+        <label>
+          Meals
+          <input
+            name="meals"
+            type="number"
+            required
+            min="0"
+            defaultValue={s.plannedMeals}
+          />
+        </label>
+        <label>
+          Soups
+          <input
+            name="soups"
+            type="number"
+            required
+            min="0"
+            defaultValue={s.plannedSoups}
+          />
+        </label>
+        <button>Update plan</button>
+      </form>
+      <h2>My list</h2>
+      {s.items
+        .filter((i) => i.shopping > 0)
+        .map((i) => (
+          <article key={i.id}>
+            {i.name} · {fmt(i.shopping)} {i.shoppingUnit || i.unit}
+            <button
+              onClick={() =>
+                save(
+                  editItem(i.id, "Removed from list", (x) => (x.shopping = 0)),
+                )
+              }
+            >
+              Remove
+            </button>
+          </article>
+        ))}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          add(item, +val(new FormData(e.currentTarget), "count"));
+        }}
+      >
+        <select
+          aria-label="List item"
+          value={key}
+          onChange={(e) => pick(e.target.value)}
+        >
+          {s.items.map((i) => (
+            <option key={i.id} value={i.id}>
+              {i.name}
+            </option>
+          ))}
+        </select>
+        <label>
+          {item.unit}
+          <input
+            required
+            type="number"
+            name="count"
+            min=".001"
+            step="any"
+            defaultValue="1"
+          />
+        </label>
+        <button>Add</button>
+      </form>
+      <details>
+        <summary>Add a new item to my list</summary>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const form = e.currentTarget,
+              f = new FormData(form),
+              name = val(f, "name"),
+              unit = val(f, "unit"),
+              category = val(f, "cat") as Item["category"];
+            if (
+              await save((x) => {
+                if (
+                  !name ||
+                  !unit ||
+                  x.items.some(
+                    (i) => i.name.toLowerCase() === name.toLowerCase(),
+                  )
+                )
+                  throw Error("Choose a new name and unit");
+                const entry: Item = {
+                  name,
+                  id: id(),
+                  unit,
+                  category,
+                  batches: [],
+                  policy: "manual",
+                  shopping: +val(f, "qty"),
+                  reserve: 0,
+                };
+                return {
+                  ...x,
+                  items: [...x.items, entry],
+                  revision: x.revision + 1,
+                };
+              })
+            )
+              form.reset();
+          }}
+        >
+          <label>
+            Name
+            <input required name="name" />
+          </label>
+          <label>
+            Category
+            <select name="cat" defaultValue="Other">
+              {categories.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Quantity
+            <input
+              name="qty"
+              type="number"
+              step="any"
+              min=".001"
+              required
+              defaultValue="1"
+            />
+          </label>
+          <label>
+            Inventory unit
+            <input name="unit" required />
+          </label>
+          <button>Add new</button>
+        </form>
+      </details>
+      <h2>Suggestions</h2>
+      {r.weekly.map((w) => (
+        <section key={w.category}>
+          <b>{w.category}</b>
+          <p>
+            {fmt(w.meals)} meals covered · {fmt(w.gap)} more needed{" "}
+            {w.unknown > 0 && "· Check unknown batches"}
+          </p>
+          {w.gap > 0 &&
+            s.items
+              .filter((i) => i.category === w.category && i.policy === "weekly")
+              .map((i) => (
+                <button key={i.id} onClick={() => add(i, 1)}>
+                  + {i.name} · 1 {i.unit}
+                </button>
+              ))}
+        </section>
+      ))}
+      {r.reserves.map(({ item: i, gap, quantity, unknown }) => (
+        <article key={i.id}>
+          <span>
+            {i.name}
+            <small>
+              {fmt(quantity)} of {i.reserve} {i.unit} in reserve{" "}
+              {unknown > 0 && "· Check unknown stock"}
+            </small>
+          </span>
+          {i.shopping >= gap ? (
+            <small>On list</small>
+          ) : (
+            <button
+              onClick={() =>
+                save(
+                  editItem(i.id, "Reserve listed", (x) => {
+                    x.shopping = Math.max(x.shopping, gap);
+                  }),
+                )
+              }
+            >
+              + {fmt(gap - i.shopping)}
+            </button>
+          )}
+        </article>
+      ))}
+      <h2>Set aside for {s.plannedSoups} soups</h2>
+      {r.soups.map(({ item, batch }) => (
+        <p key={batch.id}>
+          {item.name} · {batch.quantity ?? "?"} {batch.unit}
+        </p>
+      ))}
+      <h2>Expiry through {s.nextShop}</h2>
+      {r.expiring.map(({ item, batch }) => (
+        <p key={batch.id}>
+          {item.name} · {batch.label} {batch.expires}{" "}
+          {batch.expires! < today() && "· Expired"}
+        </p>
+      ))}
+    </>
+  );
+}
+function Inventory({ s, save }: Props) {
+  const [cat, C] = useState(""),
+    [loc, L] = useState("");
+  const locations = Array.from(
+    new Set(s.items.flatMap((i) => i.batches.map((b) => b.location))),
+  );
+  return (
+    <>
+      <div className="row">
+        <select
+          aria-label="Category"
+          value={cat}
+          onChange={(e) => C(e.target.value)}
+        >
+          <option value="">All categories</option>
+          {categories.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+        <select
+          aria-label="Location"
+          value={loc}
+          onChange={(e) => L(e.target.value)}
+        >
+          <option value="">All locations</option>
+          {locations.map((l) => (
+            <option key={l}>{l}</option>
+          ))}
+        </select>
+      </div>
+      {s.items
+        .filter(
+          (i) =>
+            (!cat || cat === i.category) &&
+            (!loc || i.batches.some((b) => b.location === loc)),
+        )
+        .map((i) => {
+          const a = stock(i);
+          return (
+            <details key={i.id}>
+              <summary>
+                {i.name}{" "}
+                <b>
+                  {fmt(a.quantity)} {i.unit}
+                  {a.unknown > 0 && " + unknown"}
+                </b>
+                <small>
+                  {i.category} · {i.policy}
+                </small>
+              </summary>
+              {i.batches.map((b) => (
+                <section key={b.id}>
+                  <b>
+                    {b.quantity === null ? "Unknown" : fmt(b.quantity)} {b.unit}{" "}
+                    · {b.label || "Loose stock"}
+                  </b>
+                  <small>
+                    {b.location} {b.tags.includes("soup") && "· Soup"}{" "}
+                    {b.bought && "· Bought " + b.bought}{" "}
+                    {b.expires && "· Expires " + b.expires}
+                  </small>
+                  <form
+                    key={JSON.stringify(b)}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const f = new FormData(e.currentTarget),
+                        kind = (
+                          e.nativeEvent as SubmitEvent
+                        ).submitter?.getAttribute("value"),
+                        quantity = +val(f, "amount"),
+                        location = val(f, "place") || "Unassigned",
+                        label = val(f, "label");
+                      if (kind === "save")
+                        return void save(
+                          editItem(i.id, "Updated batch", (x) => {
+                            const current = x.batches.find(
+                              (y) => y.id === b.id,
+                            )!;
+                            if (JSON.stringify(current) !== JSON.stringify(b))
+                              throw Error("Batch changed. Review again.");
+                            Object.assign(current, {
+                              location,
+                              label,
+                              expires: val(f, "expiry"),
+                              tags: [
+                                ...b.tags.filter((t) => t !== "soup"),
+                                ...(f.has("soup") ? ["soup"] : []),
+                              ],
+                              mealEstimate: val(f, "estimate")
+                                ? +val(f, "estimate")
+                                : undefined,
+                            });
+                          }),
+                        );
+                      save((x) =>
+                        changeBatch(
+                          x,
+                          i.id,
+                          b.id,
+                          kind === "split"
+                            ? { kind, quantity, location, label, newId: id() }
+                            : kind === "resolve"
+                              ? { kind, quantity, unit: i.unit }
+                              : {
+                                  kind: "consume",
+                                  quantity: kind === "all" ? null : quantity,
+                                },
+                        ),
+                      );
+                    }}
+                  >
+                    <label>
+                      Amount ({i.unit})
+                      <input name="amount" type="number" step="any" />
+                    </label>
+                    {b.quantity === null ? (
+                      <button value="resolve">Resolve</button>
+                    ) : (
+                      <button value="consume">Consume</button>
+                    )}
+                    <button value="all">Use all</button>
+                    <label>
+                      Label
+                      <input name="label" defaultValue={b.label} />
+                    </label>
+                    <label>
+                      Location
+                      <input name="place" defaultValue={b.location} />
+                    </label>
+                    {b.quantity !== null && (
+                      <button value="split">Split to label & location</button>
+                    )}
+                    <label>
+                      Expiry
+                      <input
+                        type="date"
+                        name="expiry"
+                        defaultValue={b.expires}
+                      />
+                    </label>
+                    <label>
+                      Batch meals
+                      <input
+                        type="number"
+                        step="any"
+                        name="estimate"
+                        defaultValue={b.mealEstimate}
+                      />
+                    </label>
+                    <label>
+                      <input
+                        name="soup"
+                        type="checkbox"
+                        defaultChecked={b.tags.includes("soup")}
+                      />{" "}
+                      Soup
+                    </label>
+                    <button value="save">Save / move</button>
+                  </form>
+                </section>
+              ))}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const f = new FormData(e.currentTarget);
+                  save(
+                    editItem(i.id, "Updated planning", (x) => {
+                      x.policy = val(f, "policy") as Item["policy"];
+                      x.reserve = +val(f, "reserve");
+                      x.mealsPerUnit = val(f, "rate")
+                        ? +val(f, "rate")
+                        : undefined;
+                    }),
+                  );
+                }}
+              >
+                <label>
+                  Policy
+                  <select name="policy" defaultValue={i.policy}>
+                    {["weekly", "reserve", "manual"].map((p) => (
+                      <option key={p}>{p}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Reserve ({i.unit})
+                  <input
+                    name="reserve"
+                    type="number"
+                    step="any"
+                    defaultValue={i.reserve}
+                  />
+                </label>
+                <label>
+                  Meals / {i.unit}
+                  <input
+                    name="rate"
+                    type="number"
+                    step="any"
+                    defaultValue={i.mealsPerUnit}
+                  />
+                </label>
+                <button>Save policy</button>
+              </form>
+            </details>
+          );
+        })}
+    </>
+  );
+}
+function blank(): PurchaseLine {
+  return {
+    id: id(),
+    itemId: id(),
+    name: "",
+    category: "Other",
+    purchased: 1,
+    purchaseUnit: "",
+    inventoryQuantity: null,
+    inventoryUnit: "",
+    location: "",
+    label: "",
+    tags: [],
+  };
+}
+function fresh(): Purchase {
+  return {
+    id: id(),
+    date: today(),
+    store: "",
+    source: "manual",
+    lines: [blank()],
+  };
+}
+export function PurchaseForm({
+  s,
+  save,
+  scanPhoto,
+}: Props & { scanPhoto?: (file: File, s: State) => Promise<Purchase> }) {
+  const [p, set] = useState(fresh),
+    [error, warn] = useState("");
+  return (
+    <>
+      {scanPhoto ? (
+        <label>
+          Scan receipt photo
+          <input
+            type="file"
+            accept="image/*"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (file)
+                try {
+                  set(await scanPhoto(file, s));
+                  warn("");
+                } catch (err) {
+                  warn(String(err));
+                }
+            }}
+          />
+        </label>
+      ) : (
+        <button
+          onClick={() => {
+            set({ ...sampleReceipt, original: sampleReceipt });
+            warn("");
+          }}
+        >
+          Sample scan · no upload
+        </button>
+      )}
+      <details>
+        <summary>Import assistant JSON</summary>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            try {
+              const raw = val(new FormData(e.currentTarget), "json");
+              set({ ...assistant(raw, s), original: JSON.parse(raw) });
+              warn("");
+            } catch (err) {
+              warn(String(err));
+            }
+          }}
+        >
+          <textarea
+            aria-label="Assistant JSON"
+            name="json"
+            defaultValue={JSON.stringify(
+              { ...sampleReceipt, id: "assistant-example", receiptRef: "A-02" },
+              null,
+              2,
+            )}
+          />
+          <button>Review import</button>
+        </form>
+      </details>
+      <p role="alert">{error}</p>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (await save((x) => recordPurchase(x, p), "Purchase recorded"))
+            set(fresh());
+        }}
+      >
+        <label>
+          Store
+          <input
+            required
+            value={p.store}
+            onChange={(e) => set({ ...p, store: e.target.value })}
+          />
+        </label>
+        <label>
+          Date
+          <input
+            type="date"
+            required
+            value={p.date}
+            onChange={(e) => set({ ...p, date: e.target.value })}
+          />
+        </label>
+        <label>
+          Receipt ID
+          <input
+            value={p.receiptRef || ""}
+            onChange={(e) => set({ ...p, receiptRef: e.target.value })}
+          />
+        </label>
+        {p.lines.map((l, j) => {
+          const patch = (v: Partial<PurchaseLine>) =>
+            set({
+              ...p,
+              lines: p.lines.map((line, k) =>
+                j === k ? { ...line, ...v } : line,
+              ),
+            });
+          const existing = s.items.find((i) => i.id === l.itemId);
+          return (
+            <section key={l.id}>
+              <h2>Item {j + 1}</h2>
+              <div className="row">
+                <label>
+                  Match
+                  <select
+                    value={existing?.id || ""}
+                    onChange={(e) => {
+                      const i = s.items.find((i) => i.id === e.target.value);
+                      patch({
+                        itemId: i?.id || id(),
+                        name: i?.name || "",
+                        category: i?.category || "Other",
+                        inventoryUnit: i?.unit || "",
+                        inventoryQuantity: null,
+                      });
+                    }}
+                  >
+                    <option value="">New item</option>
+                    {s.items.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {!existing && (
+                  <>
+                    <label>
+                      Name
+                      <input
+                        required
+                        value={l.name}
+                        onChange={(e) => patch({ name: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Category
+                      <select
+                        value={l.category}
+                        onChange={(e) =>
+                          patch({
+                            category: e.target.value as Item["category"],
+                          })
+                        }
+                      >
+                        {categories.map((c) => (
+                          <option key={c}>{c}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
+                <label>
+                  Purchased
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    value={l.purchased || ""}
+                    onChange={(e) => patch({ purchased: +e.target.value })}
+                  />
+                </label>
+                <label>
+                  Purchase unit
+                  <input
+                    required
+                    placeholder="tray"
+                    value={l.purchaseUnit}
+                    onChange={(e) => patch({ purchaseUnit: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Total price
+                  <input
+                    type="number"
+                    step="any"
+                    value={l.totalPrice ?? ""}
+                    onChange={(e) =>
+                      patch({
+                        totalPrice: e.target.value
+                          ? +e.target.value
+                          : undefined,
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  Actual quantity
+                  <input
+                    type="number"
+                    step="any"
+                    placeholder="Unknown"
+                    value={l.inventoryQuantity ?? ""}
+                    onChange={(e) =>
+                      patch({
+                        inventoryQuantity: e.target.value
+                          ? +e.target.value
+                          : null,
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  Inventory unit
+                  <input
+                    required
+                    readOnly={!!existing}
+                    placeholder="pcs"
+                    value={l.inventoryUnit}
+                    onChange={(e) => patch({ inventoryUnit: e.target.value })}
+                  />
+                </label>
+              </div>
+              <details>
+                <summary>Location, label & expiry</summary>
+                <label>
+                  Location
+                  <input
+                    value={l.location}
+                    onChange={(e) => patch({ location: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Label
+                  <input
+                    value={l.label}
+                    onChange={(e) => patch({ label: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Expiry
+                  <input
+                    type="date"
+                    value={l.expires || ""}
+                    onChange={(e) => patch({ expires: e.target.value })}
+                  />
+                </label>
+              </details>
+              {p.lines.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    set({ ...p, lines: p.lines.filter((x) => x !== l) })
+                  }
+                >
+                  Remove line
+                </button>
+              )}
+            </section>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => set({ ...p, lines: [...p.lines, blank()] })}
+        >
+          + Line
+        </button>
+        <button className="primary">Confirm purchase</button>
+        <button type="button" onClick={() => set(fresh())}>
+          Clear
+        </button>
+      </form>
+    </>
+  );
+}
