@@ -73,8 +73,8 @@ try {
   await click("Look up");
   await click("List Spicy trio");
   await p.getByText(/Saved/).waitFor();
-  p.once("dialog", (d) => d.accept());
   await p.getByText(/Use 1 pack ·/).click();
+  await click("Confirm");
   await p.getByText("6 packs", { exact: true }).waitFor();
   await click("Shopping");
   await p.getByText(/Instant noodles Spicy trio/).waitFor();

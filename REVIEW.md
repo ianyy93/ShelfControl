@@ -52,3 +52,8 @@ In Inventory expand the item and select the labelled batch using its location an
 Ready batches appear before reserved batches, then expired, pending or unknown stock. Within each group the earliest expiry comes first and freezer stock follows non-frozen stock on ties. Expired batches have no shortcut. Pending and unknown quantities must be prepared or resolved. Stale shortcuts are rejected when the batch changes. Unmarked older batches remain unconfirmed unless processing provenance or the original sample fixture establishes their identity. Legacy migration defaults to manual.
 
 Run CHROMIUM_PATH=/usr/bin/chromium node checks/consume.mjs against the standalone HTML served locally as above. It creates a new grain, repacks it, reloads, uses a selected pack, then checks partial, fixed and manual amounts. The preparation suite also checks both sizes of Wagyu pack.
+
+### Embedded sample and units
+History → Reset sample opens a keyboard-accessible in-app dialog. Cancel keeps edits. Restore replaces only the synthetic IndexedDB record in a transaction and opens Inventory on success. Serve the standalone HTML locally and run CHROMIUM_PATH=/usr/bin/chromium node checks/reset.mjs http://127.0.0.1:4193/ShelfControl.html to exercise an iframe without modal permission. The embedded origin must allow IndexedDB.
+
+Entries use native disclosures and keep purchase form controls mounted. Unit menus separate mass (oz is mass), volume, count and packaging. Existing mass/volume stock allows a compatible entry unit. The receipt keeps its original units. No fluid ounce assumption or implicit packaging/count conversion. Unrecognized legacy units need review before new purchases.

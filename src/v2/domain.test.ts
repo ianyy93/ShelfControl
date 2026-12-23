@@ -298,3 +298,34 @@ it("rejects invalid bag counts, sizes and contradictory conversions", () => {
     ).toThrow();
   }
 });
+it("normalizes mixed mass and volume, keeping receipt quantities and prices", () => {
+  const lines = [
+    ["g", 500],
+    ["kg", 0.5],
+  ].map(([u, q], j) => ({
+    ...sampleReceipt.lines[0],
+    id: "mass" + j,
+    itemId: "loin",
+    name: "Whole pork loin",
+    inventoryUnit: String(u),
+    inventoryQuantity: Number(q),
+    purchaseUnit: String(u),
+    purchased: Number(q),
+    unitPrice: 2.99,
+    basis: 1,
+    basisUnit: "kg",
+    totalPrice: 1.5,
+  }));
+  const next = recordPurchase(sample, { ...sampleReceipt, lines });
+  expect(stock(next.items.find((i) => i.id === "loin")!).quantity).toBe(1);
+  expect(next.purchases.at(-1)?.lines).toEqual(lines);
+  expect(convert(1, "lb", "oz")).toBe(16);
+  expect(convert(16, "oz", "lb")).toBe(1);
+  expect(convert(1, "L", "mL")).toBe(1000);
+  expect(convert(1, "tray", "pcs")).toBeNull();
+  expect(convert(1, "g", "pcs")).toBeNull();
+  expect(convert(1, "fl oz", "oz")).toBeNull();
+  const price = 2.99 * convert(1, "lb", "kg")!;
+  expect(price.toFixed(2)).toBe("1.36");
+  expect(price * convert(1, "kg", "lb")!).toBeCloseTo(2.99, 12);
+});

@@ -125,7 +125,7 @@ try {
   await fill("Stock quantity (portion)", "2");
   await p.getByLabel("Different receipt packaging", { exact: false }).check();
   await fill("Purchased", "1.4");
-  await fill("Purchase unit", "kg");
+  await p.getByLabel("Purchase unit").selectOption("kg");
   await fill("Total price", "8");
   await click("Confirm purchase");
   await p.getByText(/Purchase recorded/).waitFor();
@@ -149,7 +149,7 @@ try {
     .getByText("2 portions", { exact: true })
     .waitFor();
   await click("History");
-  await p.locator("summary").filter({ hasText: "Butcher" }).click();
+  await p.locator("summary").filter({ hasText: /^Butcher/ }).click();
   await p
     .getByText("Pork neck bones · 1.4 kg · 8.00", { exact: true })
     .waitFor();

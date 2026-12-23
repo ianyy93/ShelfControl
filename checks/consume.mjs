@@ -41,7 +41,7 @@ try {
   await click("Record purchase");
   await fill("Store", "Demo");
   await fill("Name", "Purple millet");
-  await fill("Inventory unit", "g");
+  await p.getByLabel("Inventory unit").selectOption("g");
   await p
     .getByRole("combobox", { name: "Default consume" })
     .selectOption("whole");

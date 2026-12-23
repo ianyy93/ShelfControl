@@ -1,4 +1,5 @@
 import type { Repository } from "./repository";
+import { UnitSelect, ask } from "./Controls";
 import { Setting, Action, ListUnit } from "./Consume";
 import {
   suggestAction,
@@ -7,6 +8,9 @@ import {
   ordered,
   defaultPolicy,
   validateAction,
+  convert,
+  groups,
+  knownUnit,
   unit as canonical,
 } from "./domain";
 import { Code, Process, Pricing, Units } from "./Tools";
@@ -107,22 +111,6 @@ export default function Review({
         <small>{repo?.label ?? "PRIVATE SAMPLE · Offline"}</small>
       </header>
       <main>
-        <datalist id="units">
-          {[
-            "pcs",
-            "portion",
-            "pack",
-            "g",
-            "kg",
-            "ml",
-            "l",
-            "head",
-            "can",
-            "bottle",
-          ].map((u) => (
-            <option key={u} value={u} />
-          ))}
-        </datalist>
         <h1>{tabs[tab]}</h1>
         {repo &&
           tab === 1 &&
@@ -223,9 +211,12 @@ export default function Review({
               .slice()
               .reverse()
               .map((h) => (
-                <p key={h.id}>
-                  {h.date} · {h.description}
-                </p>
+                <details key={h.id}>
+                  <summary>
+                    {h.date} · {h.description}
+                  </summary>
+                  <pre>{JSON.stringify(h, null, 2)}</pre>
+                </details>
               ))}
             {!repo && (
               <>
@@ -236,10 +227,24 @@ export default function Review({
                   <pre>{JSON.stringify(dryRun(legacyExample), null, 2)}</pre>
                 </details>
                 <button
-                  onClick={() =>
-                    confirm("Reset only this sample?") &&
-                    save((x) => ({ ...sample, revision: x.revision + 1 }))
-                  }
+                  onClick={async () => {
+                    if (
+                      (await ask(
+                        "Discard sample edits and restore the original inventory?",
+                        "Restore sample",
+                      )) &&
+                      (await save(
+                        (x) => ({
+                          ...structuredClone(sample),
+                          revision: x.revision + 1,
+                        }),
+                        "Sample restored",
+                      ))
+                    ) {
+                      go(1);
+                      scrollTo(0, 0);
+                    }
+                  }}
                 >
                   Reset sample
                 </button>
@@ -338,10 +343,12 @@ function Shopping({ s, save }: Props) {
       {s.items
         .filter((i) => i.shopping > 0)
         .map((i) => (
-          <article key={i.id}>
-            {i.name}{" "}
-            {s.products?.find((x) => x.code === i.requestedCode)?.variant} ·{" "}
-            {fmt(i.shopping)} {i.shoppingUnit || i.unit}
+          <details open key={i.id}>
+            <summary>
+              {i.name}{" "}
+              {s.products?.find((x) => x.code === i.requestedCode)?.variant} ·{" "}
+              {fmt(i.shopping)} {i.shoppingUnit || i.unit}
+            </summary>
             <button
               onClick={() =>
                 save(
@@ -354,7 +361,7 @@ function Shopping({ s, save }: Props) {
             >
               Remove
             </button>
-          </article>
+          </details>
         ))}
       {item && (
         <form
@@ -494,14 +501,16 @@ function Shopping({ s, save }: Props) {
         </section>
       ))}
       {r.reserves.map(({ item: i, gap, quantity, unknown }) => (
-        <article key={i.id}>
-          <span>
-            {i.name}
-            <small>
-              {fmt(quantity)} of {i.reserve} {i.unit} in reserve{" "}
-              {unknown > 0 && "· Check unknown stock"}
-            </small>
-          </span>
+        <details open key={i.id}>
+          <summary>
+            <span>
+              {i.name}
+              <small>
+                {fmt(quantity)} of {i.reserve} {i.unit} in reserve{" "}
+                {unknown > 0 && "· Check unknown stock"}
+              </small>
+            </span>
+          </summary>
           {i.shopping >= gap ? (
             <small>On list</small>
           ) : (
@@ -517,7 +526,7 @@ function Shopping({ s, save }: Props) {
               + {fmt(gap - i.shopping)}
             </button>
           )}
-        </article>
+        </details>
       ))}
       <h2>Set aside for {s.plannedSoups} soups</h2>
       {r.soups.map(({ item, batch }) => (
@@ -608,6 +617,9 @@ function Inventory({ s, save }: Props) {
                 </small>
               </summary>
               <div key={i.unit + String(i.consume)}>
+                {!knownUnit(i.unit) && (
+                  <strong>Review legacy unit · {i.unit}</strong>
+                )}
                 <Setting i={i} save={save} />
               </div>
               <Units {...{ s, save, i }} />
@@ -1029,386 +1041,434 @@ export function PurchaseForm({
             });
           return (
             <section key={l.id}>
-              <h2>Item {j + 1}</h2>
-              {l.code && (
-                <small>
-                  {l.variant || "Confirm product variant"} · {l.code}
-                </small>
-              )}
-              <div className="row">
-                <label>
-                  Match
-                  <select
-                    value={existing?.id || ""}
-                    onChange={(e) => {
-                      const i = s.items.find((i) => i.id === e.target.value);
-                      patch({
-                        ...(p.source === "manual"
-                          ? {
-                              sameAsStock: true,
-                              purchased: 1,
-                              purchaseUnit: "",
-                              packsPerBag: undefined,
-                            }
-                          : {}),
-                        consume: undefined,
-                        prepared: false,
-                        pending: undefined,
-                        ...(s.products?.some((x) => x.code === l.code)
-                          ? { code: undefined, variant: undefined }
-                          : {}),
-                        itemId: i?.id || id(),
-                        name: i?.name || "",
-                        category: i?.category || "Other",
-                        inventoryUnit: i?.unit || "pcs",
-                        inventoryQuantity: null,
-                      });
-                    }}
-                  >
-                    <option value="">New item</option>
-                    {s.items.map((i) => (
-                      <option key={i.id} value={i.id}>
-                        {i.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {!existing && (
-                  <>
+              <details className="line" open>
+                <summary>
+                  Item {j + 1} · {l.name || "New item"} ·{" "}
+                  {l.inventoryQuantity ?? "?"} {l.inventoryUnit}{" "}
+                  {l.uncertain ? "· Review" : ""}{" "}
+                  {l.totalPrice !== undefined &&
+                    "· " +
+                      (l.currency || "CAD") +
+                      " " +
+                      l.totalPrice.toFixed(2)}
+                </summary>
+                {l.code && (
+                  <small>
+                    {l.variant || "Confirm product variant"} · {l.code}
+                  </small>
+                )}
+                <div className="row">
+                  <label>
+                    Match
+                    <select
+                      value={existing?.id || ""}
+                      onChange={(e) => {
+                        const i = s.items.find((i) => i.id === e.target.value);
+                        patch({
+                          ...(p.source === "manual"
+                            ? {
+                                sameAsStock: true,
+                                purchased: 1,
+                                purchaseUnit: "",
+                                packsPerBag: undefined,
+                              }
+                            : {}),
+                          consume: undefined,
+                          prepared: false,
+                          pending: undefined,
+                          ...(s.products?.some((x) => x.code === l.code)
+                            ? { code: undefined, variant: undefined }
+                            : {}),
+                          itemId: i?.id || id(),
+                          name: i?.name || "",
+                          category: i?.category || "Other",
+                          inventoryUnit: i?.unit || "pcs",
+                          inventoryQuantity: null,
+                        });
+                      }}
+                    >
+                      <option value="">New item</option>
+                      {s.items.map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {i.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {!existing && (
+                    <>
+                      <label>
+                        Name
+                        <input
+                          required
+                          value={l.name}
+                          onChange={(e) =>
+                            patch({
+                              name: e.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Category
+                        <select
+                          value={l.category}
+                          onChange={(e) =>
+                            patch({
+                              category: e.target.value as Item["category"],
+                            })
+                          }
+                        >
+                          {categories.map((c) => (
+                            <option key={c}>{c}</option>
+                          ))}
+                        </select>
+                      </label>
+                    </>
+                  )}
+                  {!existing && (
                     <label>
-                      Name
-                      <input
+                      Inventory unit
+                      <UnitSelect
                         required
-                        value={l.name}
+
+                        value={l.inventoryUnit}
                         onChange={(e) =>
                           patch({
-                            name: e.target.value,
+                            consume: undefined,
+                            inventoryUnit: e.target.value,
+                            ...(bags
+                              ? {
+                                  sameAsStock: true,
+                                  packsPerBag: undefined,
+                                  inventoryQuantity: null,
+                                }
+                              : {}),
                           })
                         }
                       />
                     </label>
-                    <label>
-                      Category
-                      <select
-                        value={l.category}
-                        onChange={(e) =>
-                          patch({
-                            category: e.target.value as Item["category"],
-                          })
-                        }
-                      >
-                        {categories.map((c) => (
-                          <option key={c}>{c}</option>
-                        ))}
-                      </select>
-                    </label>
-                  </>
-                )}
-                {!existing && (
-                  <label>
-                    Inventory unit
-                    <input
-                      required
-                      list="units"
-                      placeholder="pcs"
-                      value={l.inventoryUnit}
-                      onChange={(e) =>
-                        patch({
-                          consume: undefined,
-                          inventoryUnit: e.target.value,
-                          ...(bags
-                            ? {
+                  )}
+                  {!existing && (
+                    <Action
+                      value={
+                        l.consume ??
+                        suggestAction(l.category, l.inventoryUnit || "pcs")
+                      }
+                      u={l.inventoryUnit || "pcs"}
+                      onChange={(consume) => patch({ consume })}
+                    />
+                  )}
+                  {pack && (
+                    <div style={{ width: "100%" }}>
+                      <small>Buying multipacks? Choose a bag size.</small>
+                      {bagSizes(s, l.itemId).map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          aria-pressed={bags && l.packsPerBag === n}
+                          onClick={() => chooseSize(n)}
+                        >
+                          {n}-pack
+                        </button>
+                      ))}
+                      {!bags && (
+                        <button type="button" onClick={() => chooseSize()}>
+                          Other size
+                        </button>
+                      )}
+                      {bags && (
+                        <>
+                          <div className="row">
+                            <label>
+                              Bags purchased
+                              <input
+                                type="number"
+                                min="1"
+                                step="1"
+                                required
+                                value={l.purchased || ""}
+                                onChange={(e) =>
+                                  patch(
+                                    bagCount(+e.target.value, l.packsPerBag),
+                                  )
+                                }
+                              />
+                            </label>
+                            <label>
+                              Packs per bag
+                              <input
+                                type="number"
+                                min="1"
+                                step="1"
+                                placeholder="Unknown"
+                                value={l.packsPerBag ?? ""}
+                                onChange={(e) =>
+                                  chooseSize(
+                                    e.target.value
+                                      ? +e.target.value
+                                      : undefined,
+                                  )
+                                }
+                              />
+                            </label>
+                          </div>
+                          <p aria-live="polite">
+                            {l.packsPerBag
+                              ? l.purchased +
+                                " × " +
+                                l.packsPerBag +
+                                " = " +
+                                l.inventoryQuantity +
+                                " individual packs"
+                              : "Enter the actual total below or leave it unknown."}
+                          </p>
+                          {l.packsPerBag !== undefined && (
+                            <button type="button" onClick={() => chooseSize()}>
+                              Enter actual total
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              patch({
                                 sameAsStock: true,
                                 packsPerBag: undefined,
+                                purchaseUnit: "",
+                                purchased: 1,
                                 inventoryQuantity: null,
+                              })
+                            }
+                          >
+                            Individual packs
+                          </button>
+                          {related.length > 1 && related.at(-1) === l && (
+                            <p aria-live="polite">
+                              {l.name} ·{" "}
+                              {related.reduce(
+                                (n, row) => n + (row.inventoryQuantity ?? 0),
+                                0,
+                              )}{" "}
+                              packs total
+                              {related.some(
+                                (row) => row.inventoryQuantity === null,
+                              ) && " + unknown"}
+                            </p>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next: DraftLine = {
+                                ...blank(),
+                                name: l.name,
+                                category: l.category,
+                                itemId: l.itemId,
+                                inventoryUnit: l.inventoryUnit,
+                                sameAsStock: false,
+                                ...bagCount(1),
+                              };
+                              set({ ...p, lines: [...p.lines, next] });
+                            }}
+                          >
+                            + Another bag size
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {(!bags || l.packsPerBag === undefined) && (
+                    <>
+                      {" "}
+                      {existing &&
+                        [...groups.Mass, ...groups.Volume].includes(
+                          existing.unit,
+                        ) && (
+                          <label>
+                            Entry unit
+                            <select
+                              value={l.inventoryUnit}
+                              onChange={(e) =>
+                                patch({
+                                  inventoryUnit: e.target.value,
+                                  inventoryQuantity:
+                                    l.inventoryQuantity === null
+                                      ? null
+                                      : convert(
+                                          l.inventoryQuantity,
+                                          l.inventoryUnit,
+                                          e.target.value,
+                                        ),
+                                })
                               }
-                            : {}),
+                            >
+                              {[...groups.Mass, ...groups.Volume]
+                                .filter(
+                                  (u) => convert(1, u, existing.unit) !== null,
+                                )
+                                .map((u) => (
+                                  <option key={u}>{u}</option>
+                                ))}
+                            </select>
+                          </label>
+                        )}
+                      <label>
+                        Stock quantity{" "}
+                        {l.inventoryUnit && "(" + l.inventoryUnit + ")"}
+                        <input
+                          type="number"
+                          step="any"
+                          required={!!l.sameAsStock}
+                          placeholder={l.sameAsStock ? "Amount" : "Unknown"}
+                          value={l.inventoryQuantity ?? ""}
+                          onChange={(e) =>
+                            patch({
+                              inventoryQuantity: e.target.value
+                                ? +e.target.value
+                                : null,
+                            })
+                          }
+                        />
+                      </label>
+                    </>
+                  )}
+                  <label>
+                    Total price
+                    <input
+                      type="number"
+                      step="any"
+                      value={l.totalPrice ?? ""}
+                      onChange={(e) =>
+                        patch({
+                          totalPrice: e.target.value
+                            ? +e.target.value
+                            : undefined,
                         })
                       }
                     />
                   </label>
+                </div>
+                {l.inventoryUnit === "portion" && (
+                  <small>Count one portion per prep bag.</small>
                 )}
-                {!existing && (
-                  <Action
-                    value={
-                      l.consume ??
-                      suggestAction(l.category, l.inventoryUnit || "pcs")
-                    }
-                    u={l.inventoryUnit || "pcs"}
-                    onChange={(consume) => patch({ consume })}
-                  />
-                )}
-                {pack && (
-                  <div style={{ width: "100%" }}>
-                    <small>Buying multipacks? Choose a bag size.</small>
-                    {bagSizes(s, l.itemId).map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        aria-pressed={bags && l.packsPerBag === n}
-                        onClick={() => chooseSize(n)}
-                      >
-                        {n}-pack
-                      </button>
-                    ))}
-                    {!bags && (
-                      <button type="button" onClick={() => chooseSize()}>
-                        Other size
-                      </button>
-                    )}
-                    {bags && (
-                      <>
-                        <div className="row">
-                          <label>
-                            Bags purchased
-                            <input
-                              type="number"
-                              min="1"
-                              step="1"
-                              required
-                              value={l.purchased || ""}
-                              onChange={(e) =>
-                                patch(bagCount(+e.target.value, l.packsPerBag))
-                              }
-                            />
-                          </label>
-                          <label>
-                            Packs per bag
-                            <input
-                              type="number"
-                              min="1"
-                              step="1"
-                              placeholder="Unknown"
-                              value={l.packsPerBag ?? ""}
-                              onChange={(e) =>
-                                chooseSize(
-                                  e.target.value ? +e.target.value : undefined,
-                                )
-                              }
-                            />
-                          </label>
-                        </div>
-                        <p aria-live="polite">
-                          {l.packsPerBag
-                            ? l.purchased +
-                              " × " +
-                              l.packsPerBag +
-                              " = " +
-                              l.inventoryQuantity +
-                              " individual packs"
-                            : "Enter the actual total below or leave it unknown."}
-                        </p>
-                        {l.packsPerBag !== undefined && (
-                          <button type="button" onClick={() => chooseSize()}>
-                            Enter actual total
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            patch({
-                              sameAsStock: true,
-                              packsPerBag: undefined,
-                              purchaseUnit: "",
-                              purchased: 1,
-                              inventoryQuantity: null,
-                            })
-                          }
-                        >
-                          Individual packs
-                        </button>
-                        {related.length > 1 && related.at(-1) === l && (
-                          <p aria-live="polite">
-                            {l.name} ·{" "}
-                            {related.reduce(
-                              (n, row) => n + (row.inventoryQuantity ?? 0),
-                              0,
-                            )}{" "}
-                            packs total
-                            {related.some(
-                              (row) => row.inventoryQuantity === null,
-                            ) && " + unknown"}
-                          </p>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next: DraftLine = {
-                              ...blank(),
-                              name: l.name,
-                              category: l.category,
-                              itemId: l.itemId,
-                              inventoryUnit: l.inventoryUnit,
-                              sameAsStock: false,
-                              ...bagCount(1),
-                            };
-                            set({ ...p, lines: [...p.lines, next] });
-                          }}
-                        >
-                          + Another bag size
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-                {(!bags || l.packsPerBag === undefined) && (
-                  <>
-                    {" "}
-                    <label>
-                      Stock quantity{" "}
-                      {l.inventoryUnit && "(" + l.inventoryUnit + ")"}
-                      <input
-                        type="number"
-                        step="any"
-                        required={!!l.sameAsStock}
-                        placeholder={l.sameAsStock ? "Amount" : "Unknown"}
-                        value={l.inventoryQuantity ?? ""}
-                        onChange={(e) =>
-                          patch({
-                            inventoryQuantity: e.target.value
-                              ? +e.target.value
-                              : null,
-                          })
-                        }
-                      />
-                    </label>
-                  </>
-                )}
-                <label>
-                  Total price
-                  <input
-                    type="number"
-                    step="any"
-                    value={l.totalPrice ?? ""}
-                    onChange={(e) =>
-                      patch({
-                        totalPrice: e.target.value
-                          ? +e.target.value
-                          : undefined,
-                      })
-                    }
-                  />
-                </label>
-              </div>
-              {l.inventoryUnit === "portion" && (
-                <small>Count one portion per prep bag.</small>
-              )}
-              {p.source === "manual" && !bags && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={!l.sameAsStock}
-                    onChange={(e) =>
-                      patch({
-                        sameAsStock: !e.target.checked,
-                        ...(pack && e.target.checked
-                          ? { purchaseUnit: "bag" }
-                          : {}),
-                      })
-                    }
-                  />{" "}
-                  Different receipt packaging or unknown stock
-                </label>
-              )}
-              {!l.sameAsStock && !bags && (
-                <details open={p.source === "manual"}>
-                  <summary>
-                    Receipt details · {l.purchased} {l.purchaseUnit}
-                  </summary>
-                  <div className="row">
-                    {" "}
-                    <label>
-                      Purchased
-                      <input
-                        type="number"
-                        step="any"
-                        required
-                        value={l.purchased || ""}
-                        onChange={(e) => patch({ purchased: +e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      Purchase unit
-                      <input
-                        required
-                        placeholder="tray"
-                        value={l.purchaseUnit}
-                        onChange={(e) =>
-                          patch({ purchaseUnit: e.target.value })
-                        }
-                      />
-                    </label>
-                  </div>
-                </details>
-              )}
-
-              <Code {...{ s, save, patch, line: l, store: p.store }} />
-              <Pricing l={l} patch={patch} />
-              <label>
-                Preparation
-                <select
-                  value={l.pending || ""}
-                  onChange={(e) => patch({ pending: e.target.value })}
-                >
-                  <option value="">Ready as purchased</option>
-                  <option value={l.itemId}>Repack this item</option>
-                  {s.items
-                    .filter((i) => i.id !== l.itemId)
-                    .map((i) => (
-                      <option key={i.id} value={i.id}>
-                        Prepare as {i.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              {!l.pending &&
-                (l.consume ??
-                  existing?.consume ??
-                  suggestAction(l.category, l.inventoryUnit)) === "whole" && (
+                {p.source === "manual" && !bags && (
                   <label>
                     <input
                       type="checkbox"
-                      checked={!!l.prepared}
-                      onChange={(e) => patch({ prepared: e.target.checked })}
+                      checked={!l.sameAsStock}
+                      onChange={(e) =>
+                        patch({
+                          sameAsStock: !e.target.checked,
+                          ...(pack && e.target.checked
+                            ? { purchaseUnit: "bag" }
+                            : {}),
+                        })
+                      }
                     />{" "}
-                    Already one prepared pack
+                    Different receipt packaging or unknown stock
                   </label>
                 )}
-              <details>
-                <summary>Location, label & expiry</summary>
+                {!l.sameAsStock && !bags && (
+                  <details open={p.source === "manual"}>
+                    <summary>
+                      Receipt details · {l.purchased} {l.purchaseUnit}
+                    </summary>
+                    <div className="row">
+                      {" "}
+                      <label>
+                        Purchased
+                        <input
+                          type="number"
+                          step="any"
+                          required
+                          value={l.purchased || ""}
+                          onChange={(e) =>
+                            patch({ purchased: +e.target.value })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Purchase unit
+                        <UnitSelect
+                          required
+
+                          value={l.purchaseUnit}
+                          onChange={(e) =>
+                            patch({ purchaseUnit: e.target.value })
+                          }
+                        />
+                      </label>
+                    </div>
+                  </details>
+                )}
+
+                <Code {...{ s, save, patch, line: l, store: p.store }} />
+                <Pricing l={l} patch={patch} />
                 <label>
-                  Location
-                  <input
-                    value={l.location}
-                    onChange={(e) => patch({ location: e.target.value })}
-                  />
+                  Preparation
+                  <select
+                    value={l.pending || ""}
+                    onChange={(e) => patch({ pending: e.target.value })}
+                  >
+                    <option value="">Ready as purchased</option>
+                    <option value={l.itemId}>Repack this item</option>
+                    {s.items
+                      .filter((i) => i.id !== l.itemId)
+                      .map((i) => (
+                        <option key={i.id} value={i.id}>
+                          Prepare as {i.name}
+                        </option>
+                      ))}
+                  </select>
                 </label>
-                <label>
-                  Label
-                  <input
-                    value={l.label}
-                    onChange={(e) => patch({ label: e.target.value })}
-                  />
-                </label>
-                <label>
-                  Expiry
-                  <input
-                    type="date"
-                    value={l.expires || ""}
-                    onChange={(e) => patch({ expires: e.target.value })}
-                  />
-                </label>
+                {!l.pending &&
+                  (l.consume ??
+                    existing?.consume ??
+                    suggestAction(l.category, l.inventoryUnit)) === "whole" && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={!!l.prepared}
+                        onChange={(e) => patch({ prepared: e.target.checked })}
+                      />{" "}
+                      Already one prepared pack
+                    </label>
+                  )}
+                <details>
+                  <summary>Location, label & expiry</summary>
+                  <label>
+                    Location
+                    <input
+                      value={l.location}
+                      onChange={(e) => patch({ location: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Label
+                    <input
+                      value={l.label}
+                      onChange={(e) => patch({ label: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Expiry
+                    <input
+                      type="date"
+                      value={l.expires || ""}
+                      onChange={(e) => patch({ expires: e.target.value })}
+                    />
+                  </label>
+                </details>
+                {p.lines.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      set({ ...p, lines: p.lines.filter((x) => x !== l) })
+                    }
+                  >
+                    Remove line
+                  </button>
+                )}
               </details>
-              {p.lines.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    set({ ...p, lines: p.lines.filter((x) => x !== l) })
-                  }
-                >
-                  Remove line
-                </button>
-              )}
             </section>
           );
         })}

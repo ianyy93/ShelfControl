@@ -1,3 +1,4 @@
+import { UnitSelect, ask } from "./Controls";
 import { shortcut, consumeSelected, ordered } from "./domain";
 import { useState } from "react";
 import {
@@ -183,10 +184,10 @@ export function Code({
               .map((b) => (
                 <button
                   key={b.id}
-                  onClick={() =>
-                    confirm(
+                  onClick={async () =>
+                    (await ask(
                       shortcut(item, b)!.text + " from " + b.location + "?",
-                    ) && save(consumeSelected(item, b))
+                    )) && save(consumeSelected(item, b))
                   }
                 >
                   {shortcut(item, b)!.text} · {b.label} {b.location} ·{" "}
@@ -242,7 +243,7 @@ export function Pricing({
       ))}
       <label>
         Price basis unit
-        <input
+        <UnitSelect
           value={l.basisUnit || ""}
           onChange={(e) => patch({ basisUnit: e.target.value })}
         />
@@ -407,16 +408,16 @@ export function Units({ save, i, s }: Props & { i: Item }) {
     <details>
       <summary>Change inventory unit</summary>
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
           const u = unit(String(new FormData(e.currentTarget).get("unit")));
           if (
             u &&
-            confirm(
+            (await ask(
               "Review unit change to " +
                 u +
                 ". Existing stock or targets block changes.",
-            )
+            ))
           )
             save(
               editItem(i.id, "Unit changed", (x) => {
@@ -437,7 +438,7 @@ export function Units({ save, i, s }: Props & { i: Item }) {
       >
         <label>
           New unit
-          <input name="unit" required />
+          <UnitSelect name="unit" required />
         </label>
         <button>Review change</button>
       </form>
