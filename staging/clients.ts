@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { initializeApp } from "firebase/app";
 import {
+  GoogleAuthProvider,
+  signInWithCredential,
   getAuth,
   connectAuthEmulator,
   signInWithEmailAndPassword,
@@ -12,7 +14,7 @@ import {
   doc,
   updateDoc,
 } from "firebase/firestore";
-import { household } from "../src/v2/repository";
+import { household, request } from "../src/v2/repository";
 import {
   editItem,
   changeBatch,
@@ -22,6 +24,7 @@ import {
   stock,
 } from "../src/v2/domain";
 import { sampleReceipt } from "../src/v2/sample";
+const base = "http://127.0.0.1:8788";
 async function client(name: string) {
   const app = initializeApp(
     { projectId: "demo-shelfcontrol", apiKey: "demo-only" },
@@ -39,10 +42,46 @@ async function client(name: string) {
   return {
     db,
     ref: doc(db, "lists/shared/v2/current"),
-    repo: household(db, "shared", name, "shared"),
+    repo: household(db, "shared", name, "shared", base),
+    call: (body: any) => request(db, "shared", body, base),
   };
 }
 async function run() {
+  const googleApp = initializeApp(
+    { projectId: "demo-shelfcontrol", apiKey: "demo-only" },
+    "google-fixture",
+  );
+  const google = getAuth(googleApp);
+  connectAuthEmulator(google, "http://127.0.0.1:9099", {
+    disableWarnings: true,
+  });
+  const { user } = await signInWithCredential(
+    google,
+    GoogleAuthProvider.credential(
+      JSON.stringify({
+        sub: "demo-google",
+        email: "example@example.invalid",
+        email_verified: true,
+      }),
+    ),
+  );
+  assert.equal(user.providerData[0].providerId, "google.com");
+  const isolated = getFirestore(googleApp);
+  connectFirestoreEmulator(isolated, "127.0.0.1", 8080);
+  await assert.rejects(request(isolated, "shared", { action: "read" }, base));
+  const home = await request(
+    isolated,
+    "",
+    { action: "create", name: "Provider test" },
+    base,
+  );
+  assert.equal(
+    (await request(isolated, home.house, { action: "read" }, base)).revision,
+    0,
+  );
+  console.log(
+    "PASS synthetic Google provider credential and isolated household",
+  );
   const [a, b, c] = await Promise.all(["alice", "bob", "carol"].map(client));
   const denied = (p: Promise<unknown>) =>
     assert.rejects(p, (e: any) => e.code === "permission-denied");
@@ -51,11 +90,80 @@ async function run() {
   await denied(updateDoc(doc(c.db, "lists/shared"), { members: ["carol"] }));
   await denied(getDoc(doc(a.db, "lists/shared/backups/v1")));
   await denied(updateDoc(a.ref, { revision: 99 }));
-  const before = (await getDoc(a.ref)).get("state");
+  const anonymous = await fetch(base + "/api/household", { method: "POST" });
+  assert.equal(anonymous.status, 403);
+  const before = await a.call({ action: "read" });
+  await denied(getDoc(doc(a.db, "lists/shared/chunks/0")));
+  const read = { action: "read" },
+    invite = { action: "invite", target: "carol" };
+  await assert.rejects(c.call(read));
+  await assert.rejects(b.call(invite));
+  const draft = await a.call({
+    action: "draft",
+    receipt: {
+      id: id(),
+      store: "Draft only",
+      date: "2026-01-01",
+      lines: [{ name: "Carrots", purchaseUnit: "kg", purchased: 1 }],
+    },
+  });
+  assert.equal(draft.lines[0].inventoryQuantity, null);
+  const cancelled = await a.call(invite);
+  await a.call({ action: "cancel", target: "carol" });
+  await assert.rejects(c.call({ action: "join", token: cancelled.token }));
+  const { token } = await a.call(invite);
+  await assert.rejects(b.call({ action: "join", token }));
+  await c.call({ action: "join", token });
+  assert.equal((await c.call(read)).revision, before.revision);
+  await a.call({ action: "remove", target: "carol" });
+  await assert.rejects(c.call(read));
+  await assert.rejects(c.call({ action: "join", token }));
+  await denied(getDoc(doc(c.db, "lists/shared/sync/head")));
+  await assert.rejects(a.call({ action: "leave" }));
+  const bad = (command: any) =>
+    a.call({ action: "commit", revision: before.revision, key: id(), command });
+  await assert.rejects(bad({ kind: "replace", state: before }));
+  await assert.rejects(
+    bad({
+      kind: "purchase",
+      receipt: {
+        ...sampleReceipt,
+        lines: [{ ...sampleReceipt.lines[0], inventoryQuantity: -1 }],
+      },
+    }),
+  );
+  await assert.rejects(
+    bad({
+      kind: "batch",
+      item: "carrots",
+      batch: "bag1",
+      op: { kind: "consume", quantity: -1 },
+    }),
+  );
+  await assert.rejects(
+    bad({
+      kind: "process",
+      source: "carrots",
+      batch: "bag1",
+      target: "carrots",
+      used: 1,
+      waste: 0,
+      outputs: [{ quantity: 50, label: "fake", location: "box" }],
+    }),
+  );
+  assert.equal((await a.call(read)).revision, before.revision);
   const op = id(),
     inc = editItem("noodles", "List", (i) => i.shopping++);
   await Promise.all([a.repo.commit(op, inc), b.repo.commit(id(), inc)]);
   const s = await a.repo.commit(op, inc);
+  await assert.rejects(
+    a.call({
+      action: "commit",
+      key: op,
+      revision: s.revision,
+      command: { kind: "plan" },
+    }),
+  );
   assert.equal(s.revision, before.revision + 2);
   assert.equal(
     s.items.find((i) => i.id === "noodles")!.shopping,
@@ -128,7 +236,7 @@ async function run() {
     await user.repo.commit(key, () => {
       throw Error("replay executed");
     });
-  const final = (await getDoc(b.ref)).get("state"),
+  const final = await b.call({ action: "read" }),
     i = final.items.find((x: any) => x.id === "noodles");
   assert.equal(final.revision, before.revision + 7);
   assert.equal(

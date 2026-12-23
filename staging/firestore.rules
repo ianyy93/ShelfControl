@@ -2,35 +2,9 @@ rules_version = '2';
 service cloud.firestore {
  match /databases/{database}/documents {
   match /lists/{house} {
-   function member() {
-    return request.auth != null && request.auth.uid in get(/databases/$(database)/documents/lists/$(house)).data.members;
-   }
    allow read: if request.auth != null && request.auth.uid in resource.data.members;
-   match /items/{id} { allow read: if member(); }
-   match /v2/current {
-    function valid(d) {
-     return d.keys().hasOnly(['version','revision','active','state','op','actor','time'])
-       && d.version == 2 && d.active == true && d.revision is int
-       && d.actor == request.auth.uid && d.time == request.time
-       && d.op.matches('^[a-zA-Z0-9_-]{8,80}$')
-       && d.state is map && d.state.revision == d.revision
-       && d.state.items is list && d.state.history is list && d.state.purchases is list
-       && d.state.plannedMeals is int && d.state.plannedMeals >= 0
-       && d.state.plannedSoups is int && d.state.plannedSoups >= 0
-       && d.state.history.size() >= resource.data.state.history.size()
-       && d.state.purchases.size() >= resource.data.state.purchases.size();
-    }
-    allow get: if member();
-    allow update: if member() && resource.data.active && valid(request.resource.data)
-     && request.resource.data.revision == resource.data.revision + 1
-     && !exists(/databases/$(database)/documents/lists/$(house)/operations/$(request.resource.data.op))
-     && getAfter(/databases/$(database)/documents/lists/$(house)/operations/$(request.resource.data.op)).data == request.resource.data;
-   }
-   match /operations/{key} {
-    allow get: if member();
-    allow create: if member() && request.resource.data.op == key
-     && request.resource.data.actor == request.auth.uid && request.resource.data.time == request.time
-     && getAfter(/databases/$(database)/documents/lists/$(house)/v2/current).data == request.resource.data;
+   match /sync/head {
+    allow get: if request.auth != null && request.auth.uid in get(/databases/$(database)/documents/lists/$(house)).data.members;
    }
   }
  }
