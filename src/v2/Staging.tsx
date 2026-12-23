@@ -1,6 +1,9 @@
 import { useState, useMemo, useEffect } from "react";
 import { initializeApp } from "firebase/app";
 import {
+  GoogleAuthProvider,
+  browserPopupRedirectResolver,
+  signInWithPopup,
   initializeAuth,
   connectAuthEmulator,
   inMemoryPersistence,
@@ -16,20 +19,28 @@ import {
   where,
   onSnapshot,
 } from "firebase/firestore";
-import { household } from "./repository";
+import { household, request } from "./repository";
 import Review from "./Review";
 import { scan } from "./integration";
 if (!["localhost", "127.0.0.1"].includes(location.hostname))
   throw Error("Local staging only");
 const app = initializeApp(
-  { projectId: "demo-shelfcontrol", apiKey: "demo-only" },
+  {
+    projectId: "demo-shelfcontrol",
+    apiKey: "demo-only",
+    authDomain: "localhost",
+  },
   "isolated",
 );
-const auth = initializeAuth(app, { persistence: inMemoryPersistence });
+const auth = initializeAuth(app, {
+  persistence: inMemoryPersistence,
+  popupRedirectResolver: browserPopupRedirectResolver,
+});
 connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
 const db = initializeFirestore(app, {});
 connectFirestoreEmulator(db, "127.0.0.1", 8080);
 export default function Staging() {
+  const [ticket, show] = useState("");
   const [uid, user] = useState(""),
     [lists, set] = useState<{ id: string; name: string }[]>([]),
     [selected, pick] = useState(""),
@@ -37,6 +48,7 @@ export default function Staging() {
   useEffect(
     () =>
       onAuthStateChanged(auth, (u) => {
+        show("");
         set([]);
         pick("");
         user(u?.uid || "");
@@ -70,7 +82,10 @@ export default function Staging() {
             <select
               aria-label="Household"
               value={selected}
-              onChange={(e) => pick(e.target.value)}
+              onChange={(e) => {
+                show("");
+                pick(e.target.value);
+              }}
             >
               <option value="">Select household</option>
               {lists.map((l) => (
@@ -81,24 +96,105 @@ export default function Staging() {
             </select>
           </>
         ) : (
-          ["alice", "bob", "carol"].map((name) => (
+          <>
             <button
-              key={name}
               onClick={() =>
-                signInWithEmailAndPassword(
-                  auth,
-                  name + "@example.invalid",
-                  "demo-only",
-                ).catch((e) => warn(e.message))
+                signInWithPopup(auth, new GoogleAuthProvider()).catch(() =>
+                  warn("Local sign-in failed"),
+                )
               }
             >
-              Enter as {name}
+              Google sign-in · emulator
             </button>
-          ))
+            {["alice", "bob", "carol"].map((name) => (
+              <button
+                key={name}
+                onClick={() =>
+                  signInWithEmailAndPassword(
+                    auth,
+                    name + "@example.invalid",
+                    "demo-only",
+                  ).catch((e) => warn(e.message))
+                }
+              >
+                Enter as {name}
+              </button>
+            ))}
+          </>
+        )}
+        {uid && (
+          <details>
+            <summary>Household access</summary>
+            <p>Your invitation ID · {uid}</p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const f = new FormData(e.currentTarget),
+                  action = (
+                    e.nativeEvent as SubmitEvent
+                  ).submitter?.getAttribute("value"),
+                  token = String(f.get("token")).trim(),
+                  target = String(f.get("target")).trim();
+                try {
+                  const result = await request(
+                    db,
+                    action === "join" ? String(f.get("list")).trim() : selected,
+                    { action, target, token, name: f.get("newName") },
+                  );
+                  show(result.token || result.house || "Updated");
+                  warn("");
+                } catch {
+                  show("");
+                  warn(
+                    "Access change declined. Check the household, invitation and role.",
+                  );
+                }
+              }}
+            >
+              <label>
+                New household name
+                <input name="newName" />
+              </label>
+              <button value="create">Create household</button>
+              <label>
+                Household ID
+                <input name="list" />
+              </label>
+              <label>
+                Invitation token
+                <input name="token" />
+              </label>
+              <button value="join">Join</button>
+              {selected && (
+                <>
+                  <label>
+                    Member ID
+                    <input name="target" />
+                  </label>
+                  <button value="invite">Invite</button>
+                  <button value="cancel">Cancel invitation</button>
+                  <button value="remove">Remove member</button>
+                  <button value="leave">Leave household</button>
+                </>
+              )}
+            </form>
+            <output>{ticket}</output>
+          </details>
         )}
         {error}
       </section>
-      {repo && <Review key={uid + selected} repo={repo} scanner={scan} />}
+      {repo && (
+        <Review
+          key={uid + selected}
+          repo={repo}
+          scanner={async (file, s) =>
+            scan(file, s, {
+              Authorization: "Bearer " + (await auth.currentUser!.getIdToken()),
+              "X-Household": selected,
+            })
+          }
+        />
+      )}
     </>
   );
 }

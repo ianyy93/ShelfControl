@@ -6,7 +6,11 @@ import {
   type State,
   type Purchase,
 } from "./domain";
-export async function scan(file: File, s: State): Promise<Purchase> {
+export async function scan(
+  file: File,
+  s: State,
+  headers: Record<string, string> = {},
+): Promise<Purchase> {
   if (!file.type.startsWith("image/") || file.size > 6000000)
     throw Error("Choose a receipt image up to 6 MB");
   const image = await new Promise<string>((resolve, reject) => {
@@ -17,11 +21,27 @@ export async function scan(file: File, s: State): Promise<Purchase> {
   });
   const response = await fetch("/api/receipt/scan", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { ...headers, "Content-Type": "application/json" },
     body: JSON.stringify({ image, mimeType: file.type }),
   });
   if (!response.ok) throw Error("Receipt scan failed");
   const data = await response.json();
+  if (
+    typeof data?.store !== "string" ||
+    !Array.isArray(data.items) ||
+    !data.items.length ||
+    data.items.length > 80 ||
+    data.items.some(
+      (x: any) =>
+        typeof x?.name !== "string" ||
+        !Number.isFinite(x.quantity) ||
+        x.quantity <= 0 ||
+        typeof x.unit !== "string" ||
+        !Number.isFinite(x.price) ||
+        x.price < 0,
+    )
+  )
+    throw Error("Invalid receipt response");
   return {
     id: id(),
     source: "gemini",

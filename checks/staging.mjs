@@ -18,9 +18,9 @@ try {
         ? r.continue()
         : r.abort(),
     );
-    await p.goto("http://localhost:4180/");
+    await p.goto("http://localhost:4181/");
     await p.getByText("Enter as " + name).click();
-    await p.getByLabel("Household").selectOption("shared");
+    await p.getByLabel("Household", { exact: true }).selectOption("shared");
     await p.getByText("Shopping", { exact: true }).first().waitFor();
     return p;
   };
@@ -52,7 +52,7 @@ try {
     await q.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
   );
   const manifest = await (
-    await p.request.get("http://localhost:4180/manifest.json")
+    await p.request.get("http://localhost:4181/manifest.json")
   ).json();
   for (const icon of [
     ...manifest.icons,

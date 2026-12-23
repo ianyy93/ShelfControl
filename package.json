@@ -12,9 +12,10 @@
     "lint:rules": "eslint firestore.rules",
     "test": "vitest run",
     "stage:build": "vite build --mode emulator --outDir dist/stage",
-    "stage:preview": "vite preview --mode emulator --outDir dist/stage --port 4180 --strictPort",
-    "stage:seed": "tsx staging/seed.ts seed",
-    "stage:check": "tsx staging/clients.ts && tsx staging/seed.ts verify-rollback && node checks/staging.mjs"
+    "stage:preview": "vite preview --mode emulator --outDir dist/stage --port 4181 --strictPort",
+    "stage:seed": "tsx staging/seed.ts seed && tsx staging/upgrade.ts apply",
+    "stage:check": "tsx staging/clients.ts && tsx staging/verify.ts && node checks/staging.mjs",
+    "stage:api": "tsx staging/api.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",
