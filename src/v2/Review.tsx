@@ -1,3 +1,13 @@
+import { Setting, Action, ListUnit } from "./Consume";
+import {
+  suggestAction,
+  consumeSelected,
+  shortcut,
+  ordered,
+  defaultPolicy,
+  validateAction,
+  unit as canonical,
+} from "./domain";
 import { Code, Process, Pricing, Units } from "./Tools";
 import { market } from "./sample";
 import { useEffect, useState } from "react";
@@ -10,7 +20,6 @@ import {
 import { sample, sampleReceipt, legacyExample } from "./sample";
 import { transact } from "./storage";
 import {
-  practicalUnit,
   bagCount,
   bagSizes,
   unit,
@@ -74,6 +83,22 @@ export default function Review() {
         <small>PRIVATE SAMPLE · Offline</small>
       </header>
       <main>
+        <datalist id="units">
+          {[
+            "pcs",
+            "portion",
+            "pack",
+            "g",
+            "kg",
+            "ml",
+            "l",
+            "head",
+            "can",
+            "bottle",
+          ].map((u) => (
+            <option key={u} value={u} />
+          ))}
+        </datalist>
         <h1>{tabs[tab]}</h1>
         {tab === 0 ? (
           <Shopping s={s} save={save} />
@@ -171,6 +196,8 @@ export default function Review() {
 type Props = { s: State; save: Save };
 function Shopping({ s, save }: Props) {
   const r = recommendations(s, today());
+  const [categoryChoice, setCategory] = useState<Item["category"]>("Other"),
+    [reset, resetForm] = useState(0);
   const [key, pick] = useState(s.items[0].id);
   const item = s.items.find((i) => i.id === key)!;
   const add = (i: Item, n: number) =>
@@ -297,13 +324,20 @@ function Shopping({ s, save }: Props) {
                   )
                 )
                   throw Error("Choose a new name and unit");
+                const action = val(f, "action"),
+                  consume =
+                    action === "manual" || action === "whole"
+                      ? action
+                      : Number(action);
+                validateAction(consume, unit);
                 const entry: Item = {
+                  consume,
                   name,
                   id: id(),
-                  unit,
+                  unit: canonical(unit),
                   category,
                   batches: [],
-                  policy: "manual",
+                  policy: defaultPolicy(category),
                   shopping: +val(f, "qty"),
                   reserve: 0,
                 };
@@ -313,8 +347,11 @@ function Shopping({ s, save }: Props) {
                   revision: x.revision + 1,
                 };
               })
-            )
+            ) {
               form.reset();
+              resetForm((x) => x + 1);
+              setCategory("Other");
+            }
           }}
         >
           <label>
@@ -323,7 +360,11 @@ function Shopping({ s, save }: Props) {
           </label>
           <label>
             Category
-            <select name="cat" defaultValue="Other">
+            <select
+              name="cat"
+              defaultValue="Other"
+              onChange={(e) => setCategory(e.target.value as Item["category"])}
+            >
               {categories.map((c) => (
                 <option key={c}>{c}</option>
               ))}
@@ -340,10 +381,9 @@ function Shopping({ s, save }: Props) {
               defaultValue="1"
             />
           </label>
-          <label>
-            Inventory unit
-            <input name="unit" required />
-          </label>
+          <div key={reset}>
+            <ListUnit category={categoryChoice} />
+          </div>
           <button>Add new</button>
         </form>
       </details>
@@ -483,146 +523,190 @@ function Inventory({ s, save }: Props) {
                   {i.category} · {i.policy}
                 </small>
               </summary>
+              <div key={i.unit + String(i.consume)}>
+                <Setting i={i} save={save} />
+              </div>
               <Units {...{ s, save, i }} />
+              {i.batches.length > 1 && (
+                <small>
+                  Choose a batch below. Earliest expiry first, then fridge
+                  before freezer. Reserved stock follows.
+                </small>
+              )}
               {i.unit === "portion" && (
                 <small>One prep bag counts as one portion.</small>
               )}
-              {i.batches.map((b) => (
-                <section key={b.id}>
-                  <b>
-                    {b.quantity === null ? "Unknown" : fmt(b.quantity)}{" "}
-                    {displayUnit(b.quantity, i.unit)} ·{" "}
-                    {b.label || "Loose stock"}
-                  </b>
-                  <small>
-                    {b.pending && "Pending · "}
-                    {b.cost !== undefined && (
-                      <>
-                        Average ≈ {b.currency}{" "}
-                        {(
-                          Math.round((b.cost + Number.EPSILON) * 100) / 100
-                        ).toFixed(2)}
-                        /{i.unit} ·{" "}
-                      </>
-                    )}
-                    {b.location} {b.tags.includes("soup") && "· Soup"}{" "}
-                    {b.bought && "· Bought " + b.bought}{" "}
-                    {b.expires && "· Expires " + b.expires}
-                  </small>
-                  {b.quantity === null && (
-                    <p>Needs review · Enter the actual amount in {i.unit}.</p>
-                  )}
-                  {!b.pending && <Process {...{ s, save, i, b }} />}
-                  <form
-                    key={JSON.stringify(b)}
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const f = new FormData(e.currentTarget),
-                        kind = (
-                          e.nativeEvent as SubmitEvent
-                        ).submitter?.getAttribute("value"),
-                        quantity = +val(f, "amount"),
-                        location = val(f, "place") || "Unassigned",
-                        label = val(f, "label");
-                      if (kind === "save")
-                        return void save(
-                          editItem(i.id, "Updated batch", (x) => {
-                            const current = x.batches.find(
-                              (y) => y.id === b.id,
-                            )!;
-                            if (JSON.stringify(current) !== JSON.stringify(b))
-                              throw Error("Batch changed. Review again.");
-                            Object.assign(current, {
-                              location,
-                              label,
-                              expires: val(f, "expiry"),
-                              tags: [
-                                ...b.tags.filter((t) => t !== "soup"),
-                                ...(f.has("soup") ? ["soup"] : []),
-                              ],
-                              mealEstimate: val(f, "estimate")
-                                ? +val(f, "estimate")
-                                : undefined,
-                            });
-                          }),
-                        );
-                      save((x) =>
-                        changeBatch(
-                          x,
-                          i.id,
-                          b.id,
-                          kind === "split"
-                            ? { kind, quantity, location, label, newId: id() }
-                            : kind === "resolve"
-                              ? { kind, quantity, unit: i.unit }
-                              : {
-                                  kind: "consume",
-                                  quantity:
-                                    kind === "all"
-                                      ? null
-                                      : kind === "one"
-                                        ? 1
-                                        : quantity,
-                                },
-                        ),
-                      );
-                    }}
-                  >
-                    <label>
-                      Amount ({i.unit})
-                      <input name="amount" type="number" step="any" />
-                    </label>
-                    {b.quantity === null ? (
-                      <button value="resolve">Resolve</button>
-                    ) : (
-                      <button value="consume">Consume</button>
-                    )}
-                    {unit(i.unit) === "pack" &&
-                      b.quantity !== null &&
-                      b.quantity >= 1 && (
-                        <button value="one">Use 1 pack</button>
+              {ordered(i)
+                .filter((b) => !loc || b.location === loc)
+                .map((b) => (
+                  <section key={b.id}>
+                    <b>
+                      {b.quantity === null ? "Unknown" : fmt(b.quantity)}{" "}
+                      {displayUnit(b.quantity, i.unit)} ·{" "}
+                      {b.label || "Loose stock"}
+                    </b>
+                    <small>
+                      {b.pending && "Pending · "}
+                      {b.cost !== undefined && (
+                        <>
+                          Average ≈ {b.currency}{" "}
+                          {(
+                            Math.round((b.cost + Number.EPSILON) * 100) / 100
+                          ).toFixed(2)}
+                          /{i.unit} ·{" "}
+                        </>
                       )}
-                    <button value="all">Use all</button>
-                    <label>
-                      Label
-                      <input name="label" defaultValue={b.label} />
-                    </label>
-                    <label>
-                      Location
-                      <input name="place" defaultValue={b.location} />
-                    </label>
-                    {b.quantity !== null && (
-                      <button value="split">Split to label & location</button>
+                      {b.location} {b.tags.includes("soup") && "· Soup"}{" "}
+                      {b.bought && "· Bought " + b.bought}{" "}
+                      {b.expires && "· Expires " + b.expires}
+                    </small>
+                    {b.quantity === null && (
+                      <p>Needs review · Enter the actual amount in {i.unit}.</p>
                     )}
-                    <label>
-                      Expiry
-                      <input
-                        type="date"
-                        name="expiry"
-                        defaultValue={b.expires}
-                      />
-                    </label>
-                    <label>
-                      Batch meals
-                      <input
-                        type="number"
-                        step="any"
-                        name="estimate"
-                        defaultValue={b.mealEstimate}
-                      />
-                    </label>
-                    <label>
-                      <input
-                        name="soup"
-                        type="checkbox"
-                        defaultChecked={b.tags.includes("soup")}
-                      />{" "}
-                      Soup
-                    </label>
-                    <button value="save">Save / move</button>
-                  </form>
-                </section>
-              ))}
+                    {shortcut(i, b) && (
+                      <button
+                        className="primary"
+                        onClick={() =>
+                          save(
+                            consumeSelected(i, b),
+                            "Used " +
+                              shortcut(i, b)!.quantity +
+                              " " +
+                              i.unit +
+                              " · " +
+                              i.name,
+                          )
+                        }
+                      >
+                        {shortcut(i, b)!.text}
+                      </button>
+                    )}
+                    {!b.pending && <Process {...{ s, save, i, b }} />}
+                    <form
+                      key={JSON.stringify(b)}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const f = new FormData(e.currentTarget),
+                          kind = (
+                            e.nativeEvent as SubmitEvent
+                          ).submitter?.getAttribute("value"),
+                          quantity = +val(f, "amount"),
+                          location = val(f, "place") || "Unassigned",
+                          label = val(f, "label");
+                        if (kind === "save")
+                          return void save(
+                            editItem(i.id, "Updated batch", (x) => {
+                              const current = x.batches.find(
+                                (y) => y.id === b.id,
+                              )!;
+                              if (JSON.stringify(current) !== JSON.stringify(b))
+                                throw Error("Batch changed. Review again.");
+                              Object.assign(current, {
+                                prepared: f.has("prepared"),
+                                location,
+                                label,
+                                expires: val(f, "expiry"),
+                                tags: [
+                                  ...b.tags.filter((t) => t !== "soup"),
+                                  ...(f.has("soup") ? ["soup"] : []),
+                                ],
+                                mealEstimate: val(f, "estimate")
+                                  ? +val(f, "estimate")
+                                  : undefined,
+                              });
+                            }),
+                          );
+                        save((x) => {
+                          const latest = x.items
+                            .find((item) => item.id === i.id)
+                            ?.batches.find((row) => row.id === b.id);
+                          if (JSON.stringify(latest) !== JSON.stringify(b))
+                            throw Error("Batch changed. Review again.");
+                          return changeBatch(
+                            x,
+                            i.id,
+                            b.id,
+                            kind === "split"
+                              ? { kind, quantity, location, label, newId: id() }
+                              : kind === "resolve"
+                                ? { kind, quantity, unit: i.unit }
+                                : {
+                                    kind: "consume",
+                                    quantity: kind === "all" ? null : quantity,
+                                  },
+                          );
+                        });
+                      }}
+                    >
+                      <label>
+                        Amount ({i.unit})
+                        <input name="amount" type="number" step="any" />
+                      </label>
+                      {b.quantity === null ? (
+                        <button value="resolve">Resolve</button>
+                      ) : (
+                        !b.pending && (
+                          <>
+                            <button value="consume">Consume</button>
+                            {(!b.prepared ||
+                              (i.consume ??
+                                suggestAction(i.category, i.unit)) !==
+                                "whole") && (
+                              <button value="all">Use all</button>
+                            )}
+                          </>
+                        )
+                      )}
+                      {!b.pending && (
+                        <label>
+                          <input
+                            type="checkbox"
+                            name="prepared"
+                            defaultChecked={b.prepared}
+                          />{" "}
+                          One prepared pack
+                        </label>
+                      )}
+                      <label>
+                        Label
+                        <input name="label" defaultValue={b.label} />
+                      </label>
+                      <label>
+                        Location
+                        <input name="place" defaultValue={b.location} />
+                      </label>
+                      {b.quantity !== null && (
+                        <button value="split">Split to label & location</button>
+                      )}
+                      <label>
+                        Expiry
+                        <input
+                          type="date"
+                          name="expiry"
+                          defaultValue={b.expires}
+                        />
+                      </label>
+                      <label>
+                        Batch meals
+                        <input
+                          type="number"
+                          step="any"
+                          name="estimate"
+                          defaultValue={b.mealEstimate}
+                        />
+                      </label>
+                      <label>
+                        <input
+                          name="soup"
+                          type="checkbox"
+                          defaultChecked={b.tags.includes("soup")}
+                        />{" "}
+                        Soup
+                      </label>
+                      <button value="save">Save / move</button>
+                    </form>
+                  </section>
+                ))}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -685,7 +769,7 @@ function blank(): DraftLine {
     purchased: 1,
     purchaseUnit: "",
     inventoryQuantity: null,
-    inventoryUnit: "",
+    inventoryUnit: "pcs",
     location: "",
     label: "",
     tags: [],
@@ -861,6 +945,8 @@ export function PurchaseForm({
                               packsPerBag: undefined,
                             }
                           : {}),
+                        consume: undefined,
+                        prepared: false,
                         pending: undefined,
                         ...(s.products?.some((x) => x.code === l.code)
                           ? { code: undefined, variant: undefined }
@@ -868,7 +954,7 @@ export function PurchaseForm({
                         itemId: i?.id || id(),
                         name: i?.name || "",
                         category: i?.category || "Other",
-                        inventoryUnit: i?.unit || "",
+                        inventoryUnit: i?.unit || "pcs",
                         inventoryQuantity: null,
                       });
                     }}
@@ -891,8 +977,6 @@ export function PurchaseForm({
                         onChange={(e) =>
                           patch({
                             name: e.target.value,
-                            inventoryUnit:
-                              l.inventoryUnit || practicalUnit(e.target.value),
                           })
                         }
                       />
@@ -919,10 +1003,12 @@ export function PurchaseForm({
                     Inventory unit
                     <input
                       required
+                      list="units"
                       placeholder="pcs"
                       value={l.inventoryUnit}
                       onChange={(e) =>
                         patch({
+                          consume: undefined,
                           inventoryUnit: e.target.value,
                           ...(bags
                             ? {
@@ -935,6 +1021,16 @@ export function PurchaseForm({
                       }
                     />
                   </label>
+                )}
+                {!existing && (
+                  <Action
+                    value={
+                      l.consume ??
+                      suggestAction(l.category, l.inventoryUnit || "pcs")
+                    }
+                    u={l.inventoryUnit || "pcs"}
+                    onChange={(consume) => patch({ consume })}
+                  />
                 )}
                 {pack && (
                   <div style={{ width: "100%" }}>
@@ -1159,6 +1255,19 @@ export function PurchaseForm({
                     ))}
                 </select>
               </label>
+              {!l.pending &&
+                (l.consume ??
+                  existing?.consume ??
+                  suggestAction(l.category, l.inventoryUnit)) === "whole" && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!!l.prepared}
+                      onChange={(e) => patch({ prepared: e.target.checked })}
+                    />{" "}
+                    Already one prepared pack
+                  </label>
+                )}
               <details>
                 <summary>Location, label & expiry</summary>
                 <label>

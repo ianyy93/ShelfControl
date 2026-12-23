@@ -18,6 +18,15 @@ export function transact(edit?: Edit): Promise<State> {
           for (const i of sample.items.slice(-2))
             if (!current.items.some((x) => x.id === i.id || x.name === i.name))
               current.items.push(structuredClone(i));
+          // Restore only explicitly prepared fixtures in older local demos.
+          for (const fixture of sample.items.flatMap((i) =>
+            i.batches.filter((b) => b.prepared),
+          )) {
+            const batch = current.items
+              .flatMap((i) => i.batches)
+              .find((b) => b.id === fixture.id && !b.purchaseId && !b.legacy);
+            if (batch) batch.prepared ??= true;
+          }
           next = edit ? edit(current) : current;
           if (edit) store.put(next, 1);
         } catch (error) {

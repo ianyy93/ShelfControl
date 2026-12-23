@@ -47,11 +47,15 @@ try {
   await p.getByText("23 pcs", { exact: true }).waitFor();
   const meat = p
     .locator("main > details")
-    .filter({ hasText: "Wagyu" })
-    .filter({ has: p.getByText("800 g", { exact: true }) });
+    .filter({has:p.locator("summary").filter({hasText:"Wagyu"})});
   await meat.locator(":scope > summary").click();
-  await click("Use all", meat.locator("section").nth(1));
+  await click("Use whole pack · 300 g", meat);
   await p.getByText("500 g", { exact: true }).waitFor();
+  await click("Use whole pack · 250 g", meat);
+  await meat
+    .locator(":scope > summary")
+    .getByText("250 g", { exact: true })
+    .waitFor();
   await click("Record purchase");
   await fill("Store", "Demo");
   await p.getByLabel("Match").selectOption("noodles");

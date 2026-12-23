@@ -53,7 +53,7 @@ try {
     .filter({ has: p.locator("summary").filter({ hasText: "Pork chops" }) })
     .first();
   await pork.locator(":scope > summary").click();
-  const tray = pork.locator("section").last();
+  const tray = pork.locator("section").filter({ hasText: "Count chops" });
   await fill("Amount (pcs)", "9", tray);
   await click("Resolve", tray);
   await tray.getByText(/9 pcs/).waitFor();
@@ -140,7 +140,10 @@ try {
     .first();
   await bones.locator(":scope > summary").click();
   assert(!/kg/.test(await bones.innerText()));
-  await click("Use all", bones);
+  await click(
+    "Use all",
+    bones.locator("section").filter({ hasText: "Soup bag A" }),
+  );
   await bones
     .locator(":scope > summary")
     .getByText("2 portions", { exact: true })

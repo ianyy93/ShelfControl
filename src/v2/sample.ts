@@ -64,8 +64,14 @@ export const sample: State = {
       "Meat & Seafood",
       "pcs",
       [
-        b("pc1", 4, "Basement freezer", "Bag A · stir fry"),
-        b("pc2", 5, "Basement freezer", "Bag B · braise"),
+        {
+          ...b("pc1", 4, "Basement freezer", "Bag A · stir fry"),
+          prepared: true,
+        },
+        {
+          ...b("pc2", 5, "Basement freezer", "Bag B · braise"),
+          prepared: true,
+        },
       ],
       "weekly",
       0,

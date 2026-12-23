@@ -1,8 +1,8 @@
+import { shortcut, consumeSelected, ordered } from "./domain";
 import { useState } from "react";
 import {
   barcode,
   bagCount,
-  changeBatch,
   editItem,
   convert,
   findAlias,
@@ -178,28 +178,22 @@ export function Code({
             >
               List {product.variant}
             </button>
-            {item.batches
-              .filter(
-                (b) => b.code === key && b.quantity !== null && !b.pending,
-              )
+            {ordered(item)
+              .filter((b) => b.code === key && shortcut(item, b))
               .map((b) => (
                 <button
                   key={b.id}
                   onClick={() =>
                     confirm(
-                      "Consume 1 " + item.unit + " from " + b.location + "?",
-                    ) &&
-                    save((x) =>
-                      changeBatch(x, item.id, b.id, {
-                        kind: "consume",
-                        quantity: 1,
-                      }),
-                    )
+                      shortcut(item, b)!.text + " from " + b.location + "?",
+                    ) && save(consumeSelected(item, b))
                   }
                 >
-                  Use 1 {item.unit} · {b.label} {b.location} · {b.quantity} left
+                  {shortcut(item, b)!.text} · {b.label} {b.location} ·{" "}
+                  {b.quantity} left {b.expires}
                 </button>
               ))}
+            <small>For manual amounts or other batches, use Inventory.</small>
           </>
         )
       )}
@@ -434,6 +428,7 @@ export function Units({ save, i, s }: Props & { i: Item }) {
                 )
                   throw Error("Review stock and targets before changing units");
                 x.unit = u;
+                delete x.consume;
                 delete x.mealsPerUnit;
                 delete x.shoppingUnit;
               }),

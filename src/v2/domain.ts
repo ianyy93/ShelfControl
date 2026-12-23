@@ -23,6 +23,7 @@ export type Product = {
   aliases: { store: string; text: string }[];
 };
 export type Batch = {
+  prepared?: boolean;
   lineId?: string;
   pending?: string;
   code?: string;
@@ -41,6 +42,7 @@ export type Batch = {
   mealEstimate?: number;
 };
 export type Item = {
+  consume?: Consume;
   requestedCode?: string;
   id: string;
   name: string;
@@ -56,6 +58,8 @@ export type Item = {
   legacy?: unknown;
 };
 export type PurchaseLine = {
+  consume?: Consume;
+  prepared?: boolean;
   code?: string;
   variant?: string;
   alias?: string;
@@ -352,6 +356,11 @@ export function validatePurchase(p: Purchase, s: State) {
         field === undefined || typeof field === "string",
         "Check product and price details",
       );
+    validateAction(l.consume, l.inventoryUnit);
+    assert(
+      l.prepared === undefined || typeof l.prepared === "boolean",
+      "Check prepared status",
+    );
     checkPrice(l);
     assert(
       !l.pending ||
@@ -418,6 +427,7 @@ export function recordPurchase(s: State, p: Purchase): State {
         name: l.name.trim(),
         category: l.category,
         unit: unit(l.inventoryUnit || l.purchaseUnit),
+        consume: l.consume ?? suggestAction(l.category, l.inventoryUnit),
         policy: defaultPolicy(l.category),
         reserve: 0,
         shopping: 0,
@@ -471,6 +481,7 @@ export function recordPurchase(s: State, p: Purchase): State {
     }
     item.batches.push({
       code,
+      prepared: !l.pending && l.prepared === true,
       lineId: l.id,
       pending: l.pending || undefined,
       cost: n
@@ -548,6 +559,10 @@ export function changeBatch(
     if (line?.totalPrice !== undefined && n) b.cost = line.totalPrice / n;
   }
   if (op.kind === "consume") {
+    assert(
+      !b.pending && b.quantity !== null,
+      "Resolve or prepare this batch first.",
+    );
     if (op.quantity === null) {
       i.batches = i.batches.filter((x) => x.id !== b.id);
     } else {
@@ -578,6 +593,7 @@ export function changeBatch(
       "Split an amount smaller than the batch.",
     );
     const old = b.quantity;
+    b.prepared = !b.pending;
     const newBatch = {
       ...b,
       id: op.newId,
@@ -683,6 +699,7 @@ export function migrateLegacy(raw: any): Item {
     id: raw.id || id(),
     name: raw.name || "Unnamed item",
     category,
+    consume: "manual",
     unit: chosen,
     policy: raw.restockPolicy === "essential" ? "reserve" : "manual",
     reserve: 0,
@@ -714,6 +731,7 @@ export function editItem(
       item = out.items.find((i) => i.id === key);
     assert(item, "Missing item");
     edit(item);
+    validateAction(item.consume, item.unit);
     assert(
       [
         item.reserve,
@@ -827,6 +845,7 @@ export function upgradeSample(saved: State): State {
       delete i.mealsPerUnit;
       if (i.shopping) i.shoppingUnit ??= previous;
     }
+    i.consume ??= i.legacy ? "manual" : suggestAction(i.category, i.unit);
     i.batches = i.batches.map((old: Batch & { unit?: string }) => {
       const { unit: source = previous, ...batch } = old;
       if (source !== i.unit) {
@@ -837,6 +856,7 @@ export function upgradeSample(saved: State): State {
             : convert(batch.quantity, source, i.unit);
         if (batch.quantity === null) delete batch.mealEstimate;
       }
+      if (batch.parent && !batch.pending) batch.prepared ??= true;
       return batch;
     });
   }
@@ -976,6 +996,7 @@ export function processStock(
       ...x,
       id: id(),
       expires: x.expires || b.expires,
+      prepared: true,
       parent: b.id,
       pending: undefined,
       mealEstimate: undefined,
@@ -1017,4 +1038,78 @@ export function processStock(
   });
   out.revision++;
   return out;
+}
+
+export type Consume = "manual" | "whole" | number;
+export function suggestAction(category: Category, u: string): Consume {
+  const canonical = unit(u);
+  if (["pack", "portion", "can", "bottle"].includes(canonical)) return 1;
+  if (category === "Meat & Seafood") return "whole";
+  return canonical === "pcs" ? 1 : "manual";
+}
+export function validateAction(action: Consume | undefined, u: string) {
+  assert(
+    action === undefined ||
+      action === "manual" ||
+      action === "whole" ||
+      (typeof action === "number" &&
+        positive(action) &&
+        (unit(u) !== "pack" || Number.isInteger(action))),
+    "Choose a positive default amount in the item's unit.",
+  );
+}
+export function shortcut(i: Item, b: Batch) {
+  if (b.pending || !b.quantity || !usable(b, today())) return;
+  const action = i.consume ?? suggestAction(i.category, i.unit);
+  if (action === "manual") return;
+  if (action === "whole")
+    return b.prepared
+      ? {
+          quantity: b.quantity,
+          text: "Use whole pack · " + b.quantity + " " + i.unit,
+        }
+      : undefined;
+  if (action <= b.quantity)
+    return {
+      quantity: action,
+      text:
+        "Use " +
+        action +
+        " " +
+        (i.unit === "pcs" && action === 1 ? "pc" : i.unit),
+    };
+}
+export function consumeSelected(i: Item, b: Batch): Edit {
+  return (s) => {
+    const current = s.items.find((x) => x.id === i.id),
+      batch = current?.batches.find((x) => x.id === b.id);
+    const choice = current && batch && shortcut(current, batch);
+    assert(
+      choice &&
+        current &&
+        batch &&
+        current.unit === i.unit &&
+        choice.text === shortcut(i, b)?.text &&
+        JSON.stringify(batch) === JSON.stringify(b),
+      "Batch or setting changed. Review before consuming.",
+    );
+    return changeBatch(s, i.id, b.id, {
+      kind: "consume",
+      quantity: choice.quantity,
+    });
+  };
+}
+export function ordered(i: Item) {
+  const rank = (b: Batch) =>
+    b.pending || b.quantity === null || !usable(b, today())
+      ? 2
+      : b.tags.includes("soup")
+        ? 1
+        : 0;
+  return [...i.batches].sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      (a.expires || "9999").localeCompare(b.expires || "9999") ||
+      Number(/freezer/i.test(a.location)) - Number(/freezer/i.test(b.location)),
+  );
 }

@@ -41,3 +41,13 @@ Barcode & product appears on each receipt line and below Inventory. Try the chec
 Structured imports accept optional line fields code, variant, alias, currency, unitPrice, basis, basisUnit, discount, uncertain and pending (target item ID). Original import data stays on the receipt. The Worker schema and adapter are staged only. A pricing basis is never substituted for missing as-sold quantity. A real backend still needs authenticated household integration and bounded storage. All catalogue entries and processing events here are browser-local.
 
 After build, run node offline.mjs and copy ShelfControl.html to dist for local testing. With vite preview running, CHROMIUM_PATH=/usr/bin/chromium node checks/prep.mjs exercises the standalone HTML over localhost. No production endpoint is needed.
+
+### Default consumption
+
+Create an item in Shopping or Record purchase. Check the inventory unit and suggested action. Each item can use a fixed amount, the entire selected prepared pack, or manual entry. Defaults use the category and canonical unit. A portion or individual pack defaults to one, meat counted in pieces or grams suggests a prepared pack and dry goods by weight suggest manual entry. Set a fixed weight for a regular serving. Changing units clears the old amount.
+
+In Inventory expand the item and select the labelled batch using its location and expiry. The shortcut displays the amount it will deduct. Enter an amount and tap Consume for a partial override. Change the saved action under Default consume. Processing and splitting create separate prepared batches. Mark a direct purchase as one prepared pack only if the entire batch is a single pack. This setting never changes the stock unit. The app never chooses a batch automatically.
+
+Ready batches appear before reserved batches, then expired, pending or unknown stock. Within each group the earliest expiry comes first and freezer stock follows non-frozen stock on ties. Expired batches have no shortcut. Pending and unknown quantities must be prepared or resolved. Stale shortcuts are rejected when the batch changes. Unmarked older batches remain unconfirmed unless processing provenance or the original sample fixture establishes their identity. Legacy migration defaults to manual.
+
+Run CHROMIUM_PATH=/usr/bin/chromium node checks/consume.mjs against the standalone HTML served locally as above. It creates a new grain, repacks it, reloads, uses a selected pack, then checks partial, fixed and manual amounts. The preparation suite also checks both sizes of Wagyu pack.
