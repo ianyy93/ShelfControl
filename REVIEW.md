@@ -23,3 +23,9 @@ dryRun accepts legacy grocery item rows only. It retains original fields on lega
 A batch stores one remaining quantity in its item's unit. Pork chops use pieces across labelled bags, soup bones use one portion per prep bag, and instant noodles use individual packs. Select an existing item and enter the stock quantity once. By default a manual receipt records the same quantity and unit. Select **Different receipt packaging or unknown stock** for a receipt priced in another unit, such as kilograms of bones. Leave stock blank until the prep bags can be counted. History keeps the receipt quantity and price after consumption.
 
 Opening an earlier synthetic sample retains the original bone weight as legacy data and flags it for review. Resolve each unknown batch by entering the actual portion count. Reset sample in History to start from the fresh demonstration.
+
+### Mixed multipacks
+
+Select Instant noodles under Record purchase. Tap 3-pack, enter the line price if known, then tap **+ Another bag size** and choose 5-pack. The two bags add eight individual packs in separate batches. Change Bags purchased for multiples of the same size. Choose Other size for a custom size, a counted total or an unknown quantity. The last five distinct custom sizes from this item's receipts are offered alongside 3, 4 and 5. None is preselected. Use **Use 1 pack** in Inventory to consume one individual pack.
+
+Run CHROMIUM_PATH=/usr/bin/chromium node checks/multipacks.mjs with the preview server running. Pass the standalone HTML URL as an optional argument to test that build.

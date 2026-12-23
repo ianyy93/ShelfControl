@@ -9,6 +9,9 @@ import { sample, sampleReceipt, legacyExample } from "./sample";
 import { transact } from "./storage";
 import {
   practicalUnit,
+  bagCount,
+  bagSizes,
+  unit,
   categories,
   stock,
   recommendations,
@@ -86,8 +89,15 @@ export default function Review() {
                 </summary>
                 {p.lines.map((l) => (
                   <p key={l.id}>
-                    {l.name} · {l.purchased} {l.purchaseUnit} ·{" "}
-                    {l.totalPrice?.toFixed(2) ?? "No price"}
+                    {l.name} · {l.purchased} {l.purchaseUnit}
+                    {l.packsPerBag
+                      ? " × " +
+                        l.packsPerBag +
+                        " packs = " +
+                        l.inventoryQuantity +
+                        " packs"
+                      : ""}{" "}
+                    · {l.totalPrice?.toFixed(2) ?? "No price"}
                   </p>
                 ))}
                 <pre>{JSON.stringify(p, null, 2)}</pre>
@@ -497,7 +507,12 @@ function Inventory({ s, save }: Props) {
                               ? { kind, quantity, unit: i.unit }
                               : {
                                   kind: "consume",
-                                  quantity: kind === "all" ? null : quantity,
+                                  quantity:
+                                    kind === "all"
+                                      ? null
+                                      : kind === "one"
+                                        ? 1
+                                        : quantity,
                                 },
                         ),
                       );
@@ -512,6 +527,11 @@ function Inventory({ s, save }: Props) {
                     ) : (
                       <button value="consume">Consume</button>
                     )}
+                    {unit(i.unit) === "pack" &&
+                      b.quantity !== null &&
+                      b.quantity >= 1 && (
+                        <button value="one">Use 1 pack</button>
+                      )}
                     <button value="all">Use all</button>
                     <label>
                       Label
@@ -747,6 +767,15 @@ export function PurchaseForm({
               ),
             });
           const existing = s.items.find((i) => i.id === l.itemId);
+          const pack =
+            p.source === "manual" && unit(l.inventoryUnit) === "pack";
+          const related = p.lines.filter((row) => row.itemId === l.itemId);
+          const bags = pack && !l.sameAsStock && l.purchaseUnit === "bag";
+          const chooseSize = (n?: number) =>
+            patch({
+              sameAsStock: false,
+              ...bagCount(bags ? l.purchased : 1, n),
+            });
           return (
             <section key={l.id}>
               <h2>Item {j + 1}</h2>
@@ -758,6 +787,14 @@ export function PurchaseForm({
                     onChange={(e) => {
                       const i = s.items.find((i) => i.id === e.target.value);
                       patch({
+                        ...(p.source === "manual"
+                          ? {
+                              sameAsStock: true,
+                              purchased: 1,
+                              purchaseUnit: "",
+                              packsPerBag: undefined,
+                            }
+                          : {}),
                         itemId: i?.id || id(),
                         name: i?.name || "",
                         category: i?.category || "Other",
@@ -814,28 +851,157 @@ export function PurchaseForm({
                       required
                       placeholder="pcs"
                       value={l.inventoryUnit}
-                      onChange={(e) => patch({ inventoryUnit: e.target.value })}
+                      onChange={(e) =>
+                        patch({
+                          inventoryUnit: e.target.value,
+                          ...(bags
+                            ? {
+                                sameAsStock: true,
+                                packsPerBag: undefined,
+                                inventoryQuantity: null,
+                              }
+                            : {}),
+                        })
+                      }
                     />
                   </label>
                 )}
-                <label>
-                  Stock quantity{" "}
-                  {l.inventoryUnit && "(" + l.inventoryUnit + ")"}
-                  <input
-                    type="number"
-                    step="any"
-                    required={!!l.sameAsStock}
-                    placeholder={l.sameAsStock ? "Amount" : "Unknown"}
-                    value={l.inventoryQuantity ?? ""}
-                    onChange={(e) =>
-                      patch({
-                        inventoryQuantity: e.target.value
-                          ? +e.target.value
-                          : null,
-                      })
-                    }
-                  />
-                </label>
+                {pack && (
+                  <div style={{ width: "100%" }}>
+                    <small>Buying multipacks? Choose a bag size.</small>
+                    {bagSizes(s, l.itemId).map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        aria-pressed={bags && l.packsPerBag === n}
+                        onClick={() => chooseSize(n)}
+                      >
+                        {n}-pack
+                      </button>
+                    ))}
+                    {!bags && (
+                      <button type="button" onClick={() => chooseSize()}>
+                        Other size
+                      </button>
+                    )}
+                    {bags && (
+                      <>
+                        <div className="row">
+                          <label>
+                            Bags purchased
+                            <input
+                              type="number"
+                              min="1"
+                              step="1"
+                              required
+                              value={l.purchased || ""}
+                              onChange={(e) =>
+                                patch(bagCount(+e.target.value, l.packsPerBag))
+                              }
+                            />
+                          </label>
+                          <label>
+                            Packs per bag
+                            <input
+                              type="number"
+                              min="1"
+                              step="1"
+                              placeholder="Unknown"
+                              value={l.packsPerBag ?? ""}
+                              onChange={(e) =>
+                                chooseSize(
+                                  e.target.value ? +e.target.value : undefined,
+                                )
+                              }
+                            />
+                          </label>
+                        </div>
+                        <p aria-live="polite">
+                          {l.packsPerBag
+                            ? l.purchased +
+                              " × " +
+                              l.packsPerBag +
+                              " = " +
+                              l.inventoryQuantity +
+                              " individual packs"
+                            : "Enter the actual total below or leave it unknown."}
+                        </p>
+                        {l.packsPerBag !== undefined && (
+                          <button type="button" onClick={() => chooseSize()}>
+                            Enter actual total
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patch({
+                              sameAsStock: true,
+                              packsPerBag: undefined,
+                              purchaseUnit: "",
+                              purchased: 1,
+                              inventoryQuantity: null,
+                            })
+                          }
+                        >
+                          Individual packs
+                        </button>
+                        {related.length > 1 && related.at(-1) === l && (
+                          <p aria-live="polite">
+                            {l.name} ·{" "}
+                            {related.reduce(
+                              (n, row) => n + (row.inventoryQuantity ?? 0),
+                              0,
+                            )}{" "}
+                            packs total
+                            {related.some(
+                              (row) => row.inventoryQuantity === null,
+                            ) && " + unknown"}
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next: DraftLine = {
+                              ...blank(),
+                              name: l.name,
+                              category: l.category,
+                              itemId: l.itemId,
+                              inventoryUnit: l.inventoryUnit,
+                              sameAsStock: false,
+                              ...bagCount(1),
+                            };
+                            set({ ...p, lines: [...p.lines, next] });
+                          }}
+                        >
+                          + Another bag size
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+                {(!bags || l.packsPerBag === undefined) && (
+                  <>
+                    {" "}
+                    <label>
+                      Stock quantity{" "}
+                      {l.inventoryUnit && "(" + l.inventoryUnit + ")"}
+                      <input
+                        type="number"
+                        step="any"
+                        required={!!l.sameAsStock}
+                        placeholder={l.sameAsStock ? "Amount" : "Unknown"}
+                        value={l.inventoryQuantity ?? ""}
+                        onChange={(e) =>
+                          patch({
+                            inventoryQuantity: e.target.value
+                              ? +e.target.value
+                              : null,
+                          })
+                        }
+                      />
+                    </label>
+                  </>
+                )}
                 <label>
                   Total price
                   <input
@@ -855,17 +1021,24 @@ export function PurchaseForm({
               {l.inventoryUnit === "portion" && (
                 <small>Count one portion per prep bag.</small>
               )}
-              {p.source === "manual" && (
+              {p.source === "manual" && !bags && (
                 <label>
                   <input
                     type="checkbox"
                     checked={!l.sameAsStock}
-                    onChange={(e) => patch({ sameAsStock: !e.target.checked })}
+                    onChange={(e) =>
+                      patch({
+                        sameAsStock: !e.target.checked,
+                        ...(pack && e.target.checked
+                          ? { purchaseUnit: "bag" }
+                          : {}),
+                      })
+                    }
                   />{" "}
                   Different receipt packaging or unknown stock
                 </label>
               )}
-              {!l.sameAsStock && (
+              {!l.sameAsStock && !bags && (
                 <details open={p.source === "manual"}>
                   <summary>
                     Receipt details · {l.purchased} {l.purchaseUnit}

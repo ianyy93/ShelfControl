@@ -48,6 +48,7 @@ export type PurchaseLine = {
   category: Category;
   purchased: number;
   purchaseUnit: string;
+  packsPerBag?: number;
   totalPrice?: number;
   inventoryQuantity: number | null;
   inventoryUnit: string;
@@ -243,6 +244,7 @@ export function purchaseFingerprint(p: Purchase) {
         slug(l.name),
         l.purchased,
         unit(l.purchaseUnit),
+        l.packsPerBag ?? null,
         l.totalPrice ?? null,
       ])
       .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
@@ -304,6 +306,28 @@ export function validatePurchase(p: Purchase, s: State) {
       l.name.trim() && positive(l.purchased) && l.purchaseUnit.trim(),
       "Each line needs a name and positive purchase quantity.",
     );
+    if (unit(l.inventoryUnit) === "pack") {
+      assert(
+        l.inventoryQuantity === null ||
+          Number.isSafeInteger(l.inventoryQuantity),
+        "Enter whole individual packs.",
+      );
+      if (unit(l.purchaseUnit) === "bag")
+        assert(
+          Number.isSafeInteger(l.purchased),
+          "Enter a whole number of bags.",
+        );
+    }
+    if (l.packsPerBag !== undefined) {
+      assert(
+        unit(l.inventoryUnit) === "pack" &&
+          unit(l.purchaseUnit) === "bag" &&
+          Number.isSafeInteger(l.packsPerBag) &&
+          l.packsPerBag > 0 &&
+          l.inventoryQuantity === l.purchased * l.packsPerBag,
+        "Check the bag size and total pack count.",
+      );
+    }
     assert(
       l.totalPrice === undefined ||
         (Number.isFinite(l.totalPrice) && l.totalPrice >= 0),
@@ -360,7 +384,7 @@ export function recordPurchase(s: State, p: Purchase): State {
       id: l.id,
       quantity: n,
       location: l.location || "Unassigned",
-      label: l.label,
+      label: l.label || (l.packsPerBag ? l.packsPerBag + "-pack bags" : ""),
       expires: l.expires,
       bought: p.date,
       purchaseId: p.id,
@@ -677,4 +701,27 @@ export function upgradeSample(saved: State): State {
     });
   }
   return s;
+}
+
+// Only explicitly confirmed sizes are reusable. A total alone says nothing
+// about how many packs were in each bag.
+export function bagSizes(s: State, itemId: string) {
+  const recent = s.purchases
+    .slice()
+    .reverse()
+    .flatMap((p) =>
+      p.lines
+        .filter((l) => l.itemId === itemId && l.packsPerBag !== undefined)
+        .map((l) => l.packsPerBag!),
+    );
+  return [...new Set([3, 4, 5, ...recent])].slice(0, 8);
+}
+export function bagCount(purchased: number, packsPerBag?: number) {
+  return {
+    purchased,
+    purchaseUnit: "bag",
+    packsPerBag,
+    inventoryQuantity:
+      packsPerBag === undefined ? null : purchased * packsPerBag,
+  };
 }

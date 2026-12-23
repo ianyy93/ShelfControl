@@ -1,6 +1,8 @@
 import { it, expect, vi } from "vitest";
 import {
   assistant,
+  bagCount,
+  bagSizes,
   upgradeSample,
   changeBatch,
   convert,
@@ -235,4 +237,57 @@ it("upgrades a saved review without interpreting kilograms as portions", () => {
     unit: "portion",
   });
   expect(stock(resolved.items.find((i) => i.id === "bones")!).quantity).toBe(2);
+});
+const noodleLine = {
+  ...sampleReceipt.lines[0],
+  itemId: "noodles",
+  name: "Instant noodles",
+  inventoryUnit: "pack",
+  category: "Noodles & Dry Staples" as const,
+};
+it("keeps separate bag prices while consuming individual packs", () => {
+  const s = structuredClone(sample);
+  const noodles = s.items.find((i) => i.id === "noodles")!;
+  noodles.batches = [];
+  noodles.shopping = 9;
+  const lines = [
+    { ...noodleLine, ...bagCount(1, 3), id: "a", totalPrice: 2.75 },
+    { ...noodleLine, ...bagCount(1, 5), id: "b", totalPrice: 4.5 },
+  ];
+  const recorded = recordPurchase(s, { ...sampleReceipt, lines });
+  const i = recorded.items.find((i) => i.id === "noodles")!;
+  expect(stock(i).quantity).toBe(8);
+  expect(i.shopping).toBe(1);
+  expect(i.batches.map((b) => b.quantity)).toEqual([3, 5]);
+  const next = changeBatch(recorded, i.id, "a", {
+    kind: "consume",
+    quantity: 1,
+  });
+  expect(stock(next.items.find((x) => x.id === i.id)!).quantity).toBe(7);
+  expect(next.purchases[0].lines).toEqual(lines);
+});
+it("suggests sizes only for the same product and never applies one by default", () => {
+  const s = recordPurchase(sample, {
+    ...sampleReceipt,
+    lines: [{ ...noodleLine, ...bagCount(2, 6) }],
+  });
+  expect(bagSizes(s, "noodles")).toEqual([3, 4, 5, 6]);
+  expect(bagSizes(s, "other")).toEqual([3, 4, 5]);
+  expect(bagCount(2).inventoryQuantity).toBeNull();
+  expect(bagCount(2, 4).inventoryQuantity).toBe(8);
+});
+it("rejects invalid bag counts, sizes and contradictory conversions", () => {
+  for (const values of [
+    bagCount(0.5, 4),
+    bagCount(2, 1.5),
+    bagCount(1, 0),
+    { ...bagCount(2, 3), inventoryQuantity: 5 },
+  ]) {
+    expect(() =>
+      recordPurchase(sample, {
+        ...sampleReceipt,
+        lines: [{ ...noodleLine, ...values }],
+      }),
+    ).toThrow();
+  }
 });

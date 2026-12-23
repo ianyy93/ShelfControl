@@ -189,3 +189,7 @@ nav [aria-current] {
 pre {
   white-space: pre-wrap;
 }
+button[aria-pressed="true"] {
+  background: #153f35;
+  color: white;
+}
