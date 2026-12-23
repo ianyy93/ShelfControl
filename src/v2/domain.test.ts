@@ -1,6 +1,7 @@
 import { it, expect, vi } from "vitest";
 import {
   assistant,
+  upgradeSample,
   changeBatch,
   convert,
   coverage,
@@ -137,17 +138,15 @@ it("maps a mocked Worker response without inventing inventory", async () => {
       }
     },
   );
-  const request = vi
-    .fn()
-    .mockResolvedValue(
-      Response.json({
-        store: "Demo",
-        dateBought: today(),
-        items: [
-          { name: "Pork chops", priceQuantity: 1, priceUnit: "tray", price: 9 },
-        ],
-      }),
-    );
+  const request = vi.fn().mockResolvedValue(
+    Response.json({
+      store: "Demo",
+      dateBought: today(),
+      items: [
+        { name: "Pork chops", priceQuantity: 1, priceUnit: "tray", price: 9 },
+      ],
+    }),
+  );
   vi.stubGlobal("fetch", request);
   try {
     const p = await scan(
@@ -181,4 +180,59 @@ it("keeps weekly reserves out of ordinary coverage", () => {
   const s = structuredClone(sample);
   s.items[0].reserve = 0.5;
   expect(coverage(s.items, "Vegetables", today()).meals).toBe(2);
+});
+it("keeps the only stock unit on the item", () => {
+  for (const [key, u, n] of [
+    ["bones", "portion", 1],
+    ["chops", "pcs", 9],
+    ["noodles", "pack", 4],
+  ] as const) {
+    const item = sample.items.find((i) => i.id === key)!;
+    expect(item.unit).toBe(u);
+    expect(stock(item).quantity).toBe(n);
+    for (const b of item.batches) expect(b).not.toHaveProperty("unit");
+  }
+  expect(
+    stock(
+      sample.items.find((i) => i.id === "bones")!,
+      today(),
+      true,
+    ).quantity,
+  ).toBe(0);
+});
+it("preserves ambiguous legacy measurements and requires confirmation", () => {
+  const rows = ["Soup bones", "Pork chops", "Instant noodles"].map(
+    (name, j) => ({
+      name,
+      category: "Meat & Seafood",
+      inventoryEntries: [
+        { quantity: 1, amount: 2, unit: ["kg", "bag", "pcs"][j] },
+      ],
+    }),
+  );
+  const r = dryRun(rows);
+  expect(r.review).toEqual(rows.map((x) => x.name));
+  expect(r.items.map((i) => i.unit)).toEqual(["portion", "pcs", "pack"]);
+  expect(r.items.map((i) => i.legacy)).toEqual(rows);
+  expect(r.items.every((i) => stock(i).unknown === 1)).toBe(true);
+});
+it("upgrades a saved review without interpreting kilograms as portions", () => {
+  const old = structuredClone(sample);
+  const i = old.items.find((i) => i.id === "bones")!;
+  i.unit = "kg";
+  Object.assign(i.batches[0], { quantity: 0.7, unit: "kg" });
+  const next = upgradeSample(old);
+  const bones = next.items.find((i) => i.id === "bones")!;
+  expect(bones.unit).toBe("portion");
+  expect(bones.batches[0]).toMatchObject({
+    quantity: null,
+    legacy: { quantity: 0.7, unit: "kg" },
+  });
+  expect(upgradeSample(next)).toEqual(next);
+  const resolved = changeBatch(next, "bones", "bone1", {
+    kind: "resolve",
+    quantity: 2,
+    unit: "portion",
+  });
+  expect(stock(resolved.items.find((i) => i.id === "bones")!).quantity).toBe(2);
 });

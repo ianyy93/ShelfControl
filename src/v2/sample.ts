@@ -5,11 +5,10 @@ const date = next.toLocaleDateString("en-CA");
 const b = (
   id: string,
   quantity: number,
-  unit: string,
   location: string,
   label = "",
   tags: string[] = [],
-): Batch => ({ id, quantity, unit, location, label, tags });
+): Batch => ({ id, quantity, location, label, tags });
 const item = (
   id: string,
   name: string,
@@ -44,7 +43,7 @@ export const sample: State = {
       "Napa cabbage",
       "Vegetables",
       "head",
-      [b("cab1", 1, "head", "Main floor refrigerator")],
+      [b("cab1", 1, "Main floor refrigerator")],
       "weekly",
       0,
       2,
@@ -54,7 +53,7 @@ export const sample: State = {
       "Broccoli",
       "Vegetables",
       "head",
-      [b("bro1", 0.5, "head", "Main floor refrigerator")],
+      [b("bro1", 0.5, "Main floor refrigerator")],
       "weekly",
       0,
       2,
@@ -65,8 +64,8 @@ export const sample: State = {
       "Meat & Seafood",
       "pcs",
       [
-        b("pc1", 4, "pcs", "Basement freezer", "4 chops · stir fry"),
-        b("pc2", 5, "pcs", "Basement freezer", "5 chops · braise"),
+        b("pc1", 4, "Basement freezer", "Bag A · stir fry"),
+        b("pc2", 5, "Basement freezer", "Bag B · braise"),
       ],
       "weekly",
       0,
@@ -76,12 +75,8 @@ export const sample: State = {
       "bones",
       "Pork neck bones",
       "Meat & Seafood",
-      "kg",
-      [
-        b("bone1", 0.7, "kg", "Main floor refrigerator", "Soup this week", [
-          "soup",
-        ]),
-      ],
+      "portion",
+      [b("bone1", 1, "Basement freezer", "Soup bag A", ["soup"])],
       "weekly",
     ),
     item(
@@ -89,11 +84,7 @@ export const sample: State = {
       "Carrots",
       "Vegetables",
       "pcs",
-      [
-        b("car1", 2, "pcs", "Main floor refrigerator", "Soup this week", [
-          "soup",
-        ]),
-      ],
+      [b("car1", 2, "Main floor refrigerator", "Soup this week", ["soup"])],
       "weekly",
       0,
       0.5,
@@ -103,7 +94,7 @@ export const sample: State = {
       "Instant noodles",
       "Noodles & Dry Staples",
       "pack",
-      [b("noo1", 4, "pack", "Main floor pantry")],
+      [b("noo1", 4, "Main floor pantry")],
       "reserve",
       6,
     ),
@@ -112,7 +103,7 @@ export const sample: State = {
       "Canned beans",
       "Canned & Preserved Foods",
       "can",
-      [b("bean1", 2, "can", "Main floor pantry")],
+      [b("bean1", 2, "Main floor pantry")],
       "reserve",
       3,
     ),
@@ -121,7 +112,7 @@ export const sample: State = {
       "Frozen dumplings",
       "Frozen Entrées & Prepared Meals",
       "bag",
-      [b("dum1", 1, "bag", "Basement freezer")],
+      [b("dum1", 1, "Basement freezer")],
       "reserve",
       2,
     ),

@@ -1,4 +1,4 @@
-import type { Edit, State } from "./domain";
+import { upgradeSample, type Edit, type State } from "./domain";
 import { sample } from "./sample";
 // Re-read inside the exclusive transaction. Never persist a rendered snapshot.
 export function transact(edit?: Edit): Promise<State> {
@@ -14,7 +14,7 @@ export function transact(edit?: Edit): Promise<State> {
       let next: State;
       read.onsuccess = () => {
         try {
-          const current = read.result ?? sample;
+          const current = read.result ? upgradeSample(read.result) : sample;
           next = edit ? edit(current) : current;
           if (edit) store.put(next, 1);
         } catch (error) {

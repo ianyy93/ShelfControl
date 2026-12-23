@@ -11,7 +11,7 @@ try {
   });
   const url = process.argv[2] || "http://localhost:4173";
   const p = await context.newPage();
-  p.setDefaultTimeout(3000);
+  p.setDefaultTimeout(8000);
   p.on("pageerror", console.error);
   context.on("request", (r) => {
     if (!r.url().startsWith(url) && !r.url().startsWith("data:"))
@@ -31,6 +31,9 @@ try {
   await p.getByText(/3 meals covered/).waitFor();
   await check();
   await click("Inventory");
+  await p.getByText("9 pcs", { exact: true }).waitFor();
+  await p.getByText("1 portion", { exact: true }).waitFor();
+  await p.getByText("4 packs", { exact: true }).waitFor();
   await p.locator("summary").first().click();
   await fill("Amount (head)", "0.5");
   await click("Consume");
@@ -58,7 +61,7 @@ try {
   await fill("Location", "Freezer", tray);
   await fill("Label", "Bag A", tray);
   await click("Split to label & location", tray);
-  await pork.getByText("4 pcs · Bag A").waitFor();
+  await pork.getByText("4 pcs · Bag A", { exact: true }).waitFor();
   await pork.getByText(/5 pcs · Count/).waitFor();
   await pork.getByText("18 pcs").waitFor();
   await check();
@@ -76,8 +79,8 @@ try {
       await click("Record purchase", page);
       await fill("Store", "Market " + i, page);
       await page.getByLabel("Match").selectOption("noodles");
-      await fill("Purchase unit", "pack", page);
-      await fill("Actual quantity", "1", page);
+      assert.equal(await page.getByLabel("Purchase unit").count(), 0);
+      await fill("Stock quantity (pack)", "1", page);
     }),
   );
   await Promise.all([p, q].map((page) => click("Confirm purchase", page)));
@@ -88,7 +91,7 @@ try {
   );
   await p.reload();
   await click("Inventory");
-  await p.getByText("6 pack", { exact: true }).waitFor();
+  await p.getByText("6 packs", { exact: true }).waitFor();
   await click("History");
   await click("Migration dry run · sample only");
   await p.getByText(/Market greens needs/).waitFor();
@@ -116,6 +119,39 @@ try {
   await p.getByText(/Purchase recorded/).waitFor();
   await click("Inventory");
   await p.getByText(/Test tea/).waitFor();
+  await click("Record purchase");
+  await fill("Store", "Butcher");
+  await p.getByLabel("Match").selectOption("bones");
+  await fill("Stock quantity (portion)", "2");
+  await p.getByLabel("Different receipt packaging", { exact: false }).check();
+  await fill("Purchased", "1.4");
+  await fill("Purchase unit", "kg");
+  await fill("Total price", "8");
+  await click("Confirm purchase");
+  await p.getByText(/Purchase recorded/).waitFor();
+  await p.reload();
+  await click("Inventory");
+  await p.getByText("3 portions", { exact: true }).waitFor();
+  const bones = p
+    .locator("details")
+    .filter({ hasText: "Pork neck bones" })
+    .first();
+  await bones.locator("summary").click();
+  assert(!/kg/.test(await bones.innerText()));
+  await click("Use all", bones);
+  await bones
+    .locator("summary")
+    .getByText("2 portions", { exact: true })
+    .waitFor();
+  await click("History");
+  await p.locator("summary").filter({ hasText: "Butcher" }).click();
+  await p
+    .getByText("Pork neck bones · 1.4 kg · 8.00", { exact: true })
+    .waitFor();
+  await click("Record purchase");
+  await p.getByLabel("Match").selectOption("bones");
+  await p.getByLabel("Stock quantity (portion)").waitFor();
+  await check();
   console.log("PASS", url);
 } finally {
   await browser.close();

@@ -17,3 +17,9 @@ The legacy App and its Google sign-in and household subscriptions remain in sour
 The Firestore transaction adapter expects an already provisioned, authorized version 2 household document. It is intentionally never called by the sample. Current rules and legacy item documents do not provision that document. Before release design bounded receipt and history storage (the prototype snapshot faces the Firestore document limit), wire authenticated subscriptions, verify membership and concurrent edits in emulators and staging, and validate Worker output and price semantics with consent. Test real device installation after clearing stale icons. Keep plugin authorization and idempotent server requests for a separate review.
 
 dryRun accepts legacy grocery item rows only. It retains original fields on legacy, including price and activity arrays. Resolve flagged categories, package amounts, mixed units, outstanding unprocessed quantities and restock targets before any write. No migration writer is included. Review backups and a rollback plan first.
+
+### Inventory units
+
+A batch stores one remaining quantity in its item's unit. Pork chops use pieces across labelled bags, soup bones use one portion per prep bag, and instant noodles use individual packs. Select an existing item and enter the stock quantity once. By default a manual receipt records the same quantity and unit. Select **Different receipt packaging or unknown stock** for a receipt priced in another unit, such as kilograms of bones. Leave stock blank until the prep bags can be counted. History keeps the receipt quantity and price after consumption.
+
+Opening an earlier synthetic sample retains the original bone weight as legacy data and flags it for review. Resolve each unknown batch by entering the actual portion count. Reset sample in History to start from the fresh demonstration.

@@ -8,6 +8,7 @@ import {
 import { sample, sampleReceipt, legacyExample } from "./sample";
 import { transact } from "./storage";
 import {
+  practicalUnit,
   categories,
   stock,
   recommendations,
@@ -26,6 +27,8 @@ import {
 } from "./domain";
 import "./review.css";
 const channel = new BroadcastChannel("shelf-sample");
+const displayUnit = (n: number | null, u: string) =>
+  n !== 1 && ["pack", "portion"].includes(u) ? u + "s" : u;
 const fmt = (n: number) => +n.toFixed(3);
 const val = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 type Save = (edit: Edit, message?: string) => Promise<boolean>;
@@ -363,7 +366,7 @@ function Shopping({ s, save }: Props) {
       <h2>Set aside for {s.plannedSoups} soups</h2>
       {r.soups.map(({ item, batch }) => (
         <p key={batch.id}>
-          {item.name} · {batch.quantity ?? "?"} {batch.unit}
+          {item.name} · {batch.quantity ?? "?"} {item.unit}
         </p>
       ))}
       <h2>Expiry through {s.nextShop}</h2>
@@ -419,24 +422,37 @@ function Inventory({ s, save }: Props) {
               <summary>
                 {i.name}{" "}
                 <b>
-                  {fmt(a.quantity)} {i.unit}
-                  {a.unknown > 0 && " + unknown"}
+                  {a.unknown && !a.quantity ? (
+                    "Needs review"
+                  ) : (
+                    <>
+                      {fmt(a.quantity)} {displayUnit(a.quantity, i.unit)}
+                      {a.unknown > 0 && " + unknown"}
+                    </>
+                  )}
                 </b>
                 <small>
                   {i.category} · {i.policy}
                 </small>
               </summary>
+              {i.unit === "portion" && (
+                <small>One prep bag counts as one portion.</small>
+              )}
               {i.batches.map((b) => (
                 <section key={b.id}>
                   <b>
-                    {b.quantity === null ? "Unknown" : fmt(b.quantity)} {b.unit}{" "}
-                    · {b.label || "Loose stock"}
+                    {b.quantity === null ? "Unknown" : fmt(b.quantity)}{" "}
+                    {displayUnit(b.quantity, i.unit)} ·{" "}
+                    {b.label || "Loose stock"}
                   </b>
                   <small>
                     {b.location} {b.tags.includes("soup") && "· Soup"}{" "}
                     {b.bought && "· Bought " + b.bought}{" "}
                     {b.expires && "· Expires " + b.expires}
                   </small>
+                  {b.quantity === null && (
+                    <p>Needs review · Enter the actual amount in {i.unit}.</p>
+                  )}
                   <form
                     key={JSON.stringify(b)}
                     onSubmit={(e) => {
@@ -586,12 +602,15 @@ function Inventory({ s, save }: Props) {
     </>
   );
 }
-function blank(): PurchaseLine {
+// An unlinked receipt line keeps its own original packaging throughout edits.
+type DraftLine = PurchaseLine & { sameAsStock?: boolean };
+function blank(): DraftLine {
   return {
     id: id(),
     itemId: id(),
     name: "",
     category: "Other",
+    sameAsStock: true,
     purchased: 1,
     purchaseUnit: "",
     inventoryQuantity: null,
@@ -677,7 +696,21 @@ export function PurchaseForm({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          if (await save((x) => recordPurchase(x, p), "Purchase recorded"))
+          const receipt = {
+            ...p,
+            lines: p.lines.map(({ sameAsStock, ...line }: DraftLine) =>
+              p.source === "manual" && sameAsStock
+                ? {
+                    ...line,
+                    purchased: line.inventoryQuantity ?? 0,
+                    purchaseUnit: line.inventoryUnit,
+                  }
+                : line,
+            ),
+          };
+          if (
+            await save((x) => recordPurchase(x, receipt), "Purchase recorded")
+          )
             set(fresh());
         }}
       >
@@ -705,8 +738,8 @@ export function PurchaseForm({
             onChange={(e) => set({ ...p, receiptRef: e.target.value })}
           />
         </label>
-        {p.lines.map((l, j) => {
-          const patch = (v: Partial<PurchaseLine>) =>
+        {p.lines.map((l: DraftLine, j) => {
+          const patch = (v: Partial<DraftLine>) =>
             set({
               ...p,
               lines: p.lines.map((line, k) =>
@@ -748,7 +781,13 @@ export function PurchaseForm({
                       <input
                         required
                         value={l.name}
-                        onChange={(e) => patch({ name: e.target.value })}
+                        onChange={(e) =>
+                          patch({
+                            name: e.target.value,
+                            inventoryUnit:
+                              l.inventoryUnit || practicalUnit(e.target.value),
+                          })
+                        }
                       />
                     </label>
                     <label>
@@ -768,23 +807,33 @@ export function PurchaseForm({
                     </label>
                   </>
                 )}
+                {!existing && (
+                  <label>
+                    Inventory unit
+                    <input
+                      required
+                      placeholder="pcs"
+                      value={l.inventoryUnit}
+                      onChange={(e) => patch({ inventoryUnit: e.target.value })}
+                    />
+                  </label>
+                )}
                 <label>
-                  Purchased
+                  Stock quantity{" "}
+                  {l.inventoryUnit && "(" + l.inventoryUnit + ")"}
                   <input
                     type="number"
                     step="any"
-                    required
-                    value={l.purchased || ""}
-                    onChange={(e) => patch({ purchased: +e.target.value })}
-                  />
-                </label>
-                <label>
-                  Purchase unit
-                  <input
-                    required
-                    placeholder="tray"
-                    value={l.purchaseUnit}
-                    onChange={(e) => patch({ purchaseUnit: e.target.value })}
+                    required={!!l.sameAsStock}
+                    placeholder={l.sameAsStock ? "Amount" : "Unknown"}
+                    value={l.inventoryQuantity ?? ""}
+                    onChange={(e) =>
+                      patch({
+                        inventoryQuantity: e.target.value
+                          ? +e.target.value
+                          : null,
+                      })
+                    }
                   />
                 </label>
                 <label>
@@ -802,33 +851,52 @@ export function PurchaseForm({
                     }
                   />
                 </label>
-                <label>
-                  Actual quantity
-                  <input
-                    type="number"
-                    step="any"
-                    placeholder="Unknown"
-                    value={l.inventoryQuantity ?? ""}
-                    onChange={(e) =>
-                      patch({
-                        inventoryQuantity: e.target.value
-                          ? +e.target.value
-                          : null,
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  Inventory unit
-                  <input
-                    required
-                    readOnly={!!existing}
-                    placeholder="pcs"
-                    value={l.inventoryUnit}
-                    onChange={(e) => patch({ inventoryUnit: e.target.value })}
-                  />
-                </label>
               </div>
+              {l.inventoryUnit === "portion" && (
+                <small>Count one portion per prep bag.</small>
+              )}
+              {p.source === "manual" && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!l.sameAsStock}
+                    onChange={(e) => patch({ sameAsStock: !e.target.checked })}
+                  />{" "}
+                  Different receipt packaging or unknown stock
+                </label>
+              )}
+              {!l.sameAsStock && (
+                <details open={p.source === "manual"}>
+                  <summary>
+                    Receipt details · {l.purchased} {l.purchaseUnit}
+                  </summary>
+                  <div className="row">
+                    {" "}
+                    <label>
+                      Purchased
+                      <input
+                        type="number"
+                        step="any"
+                        required
+                        value={l.purchased || ""}
+                        onChange={(e) => patch({ purchased: +e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Purchase unit
+                      <input
+                        required
+                        placeholder="tray"
+                        value={l.purchaseUnit}
+                        onChange={(e) =>
+                          patch({ purchaseUnit: e.target.value })
+                        }
+                      />
+                    </label>
+                  </div>
+                </details>
+              )}
+
               <details>
                 <summary>Location, label & expiry</summary>
                 <label>

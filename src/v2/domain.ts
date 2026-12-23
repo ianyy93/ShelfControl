@@ -18,7 +18,6 @@ export type Policy = "weekly" | "reserve" | "manual";
 export type Batch = {
   id: string;
   quantity: number | null;
-  unit: string;
   location: string;
   label: string;
   expires?: string;
@@ -93,6 +92,7 @@ const aliases: Record<string, string> = {
   millilitres: "ml",
   milliliters: "ml",
   cans: "can",
+  portions: "portion",
   packs: "pack",
   bags: "bag",
   heads: "head",
@@ -160,8 +160,7 @@ export function stock(item: Item, on?: string, excludeSoup = false) {
   for (const b of item.batches) {
     if ((on && !usable(b, on)) || (excludeSoup && b.tags.includes("soup")))
       continue;
-    const n =
-      b.quantity === null ? null : convert(b.quantity, b.unit, item.unit);
+    const n = b.quantity;
     if (n === null) unknown++;
     else qty += n;
   }
@@ -176,8 +175,7 @@ export function coverage(items: Item[], category: Category, on: string) {
     const before = meals;
     for (const b of i.batches) {
       if (!usable(b, on) || b.tags.includes("soup")) continue;
-      const q =
-        b.quantity === null ? null : convert(b.quantity, b.unit, i.unit);
+      const q = b.quantity;
       if (b.mealEstimate !== undefined) meals += b.mealEstimate;
       else if (q === null || i.mealsPerUnit === undefined) unknown++;
       else meals += q * i.mealsPerUnit;
@@ -361,7 +359,6 @@ export function recordPurchase(s: State, p: Purchase): State {
     item.batches.push({
       id: l.id,
       quantity: n,
-      unit: item.unit,
       location: l.location || "Unassigned",
       label: l.label,
       expires: l.expires,
@@ -465,7 +462,6 @@ export function changeBatch(
       "Choose a positive quantity in the item's unit.",
     );
     b.quantity = n;
-    b.unit = i.unit;
   }
   out.revision++;
   out.history.push({
@@ -476,7 +472,7 @@ export function changeBatch(
       i.name,
       b.label,
       "quantity" in op ? (op.quantity ?? "all") : "",
-      b.unit,
+      i.unit,
       "location" in op ? op.location : b.location,
     ].join(" "),
   });
@@ -487,7 +483,7 @@ export function migrateLegacy(raw: any): Item {
   const entries = Array.isArray(raw.inventoryEntries)
     ? raw.inventoryEntries
     : undefined;
-  const batches: Batch[] = entries?.length
+  const batches: (Batch & { unit: string })[] = entries?.length
     ? entries.map((e: any) => {
         // The legacy quantity is package count, and amount is per package;
         // do not treat package count as measured contents unless the unit is explicit.
@@ -533,13 +529,14 @@ export function migrateLegacy(raw: any): Item {
         ]
       : [];
   const chosen =
+    practicalUnit(raw.name || "") ||
+    unit(raw.inventoryUnit || "") ||
     batches.find((b) => b.quantity !== null)?.unit ||
     batches[0]?.unit ||
     unit(raw.unit || "package");
   for (const b of batches) {
     b.quantity =
       b.quantity === null ? null : convert(b.quantity, b.unit, chosen);
-    b.unit = chosen;
   }
   return {
     id: raw.id || id(),
@@ -551,7 +548,7 @@ export function migrateLegacy(raw: any): Item {
     shopping: Number(raw.shoppingQuantity) || 0,
     shoppingUnit: unit(raw.unit || "package"),
     notes: raw.notes,
-    batches,
+    batches: batches.map(({ unit, ...batch }) => batch),
     legacy: structuredClone(raw),
   };
 }
@@ -561,12 +558,7 @@ export function dryRun(rows: unknown[]) {
     version: 2,
     items,
     review: items
-      .filter(
-        (i) =>
-          i.category === "Other" ||
-          stock(i).unknown ||
-          i.batches.some((b) => b.unit !== i.unit),
-      )
+      .filter((i) => i.category === "Other" || stock(i).unknown)
       .map((i) => i.name),
   };
 }
@@ -630,7 +622,10 @@ export function assistant(raw: string, s: State): Purchase {
         ...l,
         id: l.id || id(),
         itemId: l.itemId || item?.id || id(),
-        inventoryUnit: l.inventoryUnit ?? item?.unit,
+        inventoryUnit:
+          l.inventoryQuantity == null && item
+            ? item.unit
+            : (l.inventoryUnit ?? item?.unit),
         inventoryQuantity: l.inventoryQuantity ?? null,
         category: l.category ?? item?.category ?? "Other",
         label: l.label ?? "",
@@ -641,4 +636,45 @@ export function assistant(raw: string, s: State): Purchase {
   };
   validatePurchase(draft, s);
   return draft;
+}
+
+// Explicit defaults for known items only. Never derive portions from weight.
+export function practicalUnit(name: string) {
+  switch (normal(name)) {
+    case "soup bones":
+    case "pork neck bones":
+      return "portion";
+    case "pork chops":
+      return "pcs";
+    case "instant noodles":
+      return "pack";
+    default:
+      return "";
+  }
+}
+export function upgradeSample(saved: State): State {
+  const s = structuredClone(saved);
+  for (const i of s.items) {
+    const previous = i.unit;
+    if (i.id === "bones" && previous !== "portion") {
+      i.legacy = structuredClone(i);
+      i.unit = "portion";
+      i.reserve = 0;
+      delete i.mealsPerUnit;
+      if (i.shopping) i.shoppingUnit ??= previous;
+    }
+    i.batches = i.batches.map((old: Batch & { unit?: string }) => {
+      const { unit: source = previous, ...batch } = old;
+      if (source !== i.unit) {
+        batch.legacy = structuredClone(old);
+        batch.quantity =
+          batch.quantity === null
+            ? null
+            : convert(batch.quantity, source, i.unit);
+        if (batch.quantity === null) delete batch.mealEstimate;
+      }
+      return batch;
+    });
+  }
+  return s;
 }
