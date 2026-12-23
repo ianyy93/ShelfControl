@@ -116,6 +116,7 @@ export function household(
   uid: string,
   label: string,
   base = "",
+  polling = false,
 ): Repository {
   const call = (body: unknown) => {
     if (getAuth(db.app).currentUser?.uid !== uid)
@@ -128,6 +129,23 @@ export function household(
     label,
     subscribe(ok, fail) {
       let active = true;
+      if (polling) {
+        let timer: ReturnType<typeof setTimeout>;
+        async function refresh() {
+          try {
+            const s = await read();
+            if (active) ok(s);
+          } catch (e) {
+            if (active) fail(e as Error);
+          }
+          if (active) timer = setTimeout(refresh, 30000);
+        }
+        void refresh();
+        return () => {
+          active = false;
+          clearTimeout(timer);
+        };
+      }
       const stop = onSnapshot(
         doc(db, "lists", list, "sync", "head"),
         { includeMetadataChanges: true },

@@ -41,7 +41,10 @@ try {
   await p.getByLabel("Stock quantity (pcs)").fill("2");
   await p.getByLabel(/Uncertain/).uncheck();
   await click(p, "Confirm purchase");
-  await q.locator("summary").filter({ hasText: store }).waitFor();
+  await q
+    .locator("summary")
+    .filter({ hasText: new RegExp("^" + store) })
+    .waitFor();
   await click(q, "Inventory");
   await q.locator("summary").filter({ hasText: "Carrots" }).first().click();
   await q
@@ -77,7 +80,10 @@ try {
   await click(p, "Review import");
   await click(p, "Confirm purchase");
   await click(q, "History");
-  await q.locator("summary").filter({ hasText: raw.store }).waitFor();
+  await q
+    .locator("summary")
+    .filter({ hasText: new RegExp("^" + raw.store) })
+    .waitFor();
   const name = "Cutlets " + Date.now();
   await p.getByLabel("Store", { exact: true }).fill("Test kitchen");
   await p.getByLabel("Name", { exact: true }).fill(name);

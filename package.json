@@ -15,7 +15,11 @@
     "stage:preview": "vite preview --mode emulator --outDir dist/stage --port 4181 --strictPort",
     "stage:seed": "tsx staging/seed.ts seed && tsx staging/upgrade.ts apply",
     "stage:check": "tsx staging/clients.ts && tsx staging/verify.ts && node checks/staging.mjs",
-    "stage:api": "tsx staging/api.ts"
+    "stage:api": "tsx staging/api.ts",
+    "host:build": "vite build --mode hosted --target esnext --outDir dist/hosted && esbuild staging/host/start.ts --bundle --platform=node --packages=external --outfile=staging/host.cjs",
+    "host:check": "node checks/host.mjs && tsx staging/profile.ts",
+    "host:package": "npm run host:build && tar -czf dist/isolated-stage.tgz package.json package-lock.json staging/package.json staging/package-lock.json staging/host.cjs staging/host/firestore.rules dist/hosted",
+    "host:emulator": "tsx staging/host-check.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",

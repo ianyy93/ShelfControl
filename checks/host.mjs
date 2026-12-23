@@ -1,0 +1,57 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+const dir = "dist/hosted",
+  origin = "https://stage-test.example.invalid";
+for (const file of readdirSync(dir + "/assets").filter((n) =>
+  n.endsWith(".js"),
+))
+  assert.doesNotMatch(
+    readFileSync(dir + "/assets/" + file, "utf8"),
+    /demo-shelfcontrol|Enter as alice|demo-only/,
+  );
+const b = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+try {
+  for (const projectId of ["demo-shelfcontrol", "sc-stage-fixture"]) {
+    const p = await b.newPage({
+      viewport: { width: 375, height: 812 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    p.setDefaultTimeout(8000);
+    await p.route("**/*", (r) => {
+      const u = new URL(r.request().url());
+      if (u.origin !== origin) return r.abort();
+      if (u.pathname === "/config.json")
+        return r.fulfill({
+          json: {
+            projectId,
+            apiKey: "AIza" + "x".repeat(35),
+            authDomain: projectId + ".firebaseapp.com",
+            scan: false,
+          },
+        });
+      return r.fulfill({
+        path: dir + (u.pathname === "/" ? "/index.html" : u.pathname),
+      });
+    });
+    await p.goto(origin);
+    await p
+      .getByText(
+        projectId.startsWith("demo")
+          ? "Staging configuration unavailable"
+          : "Sign in with Google",
+      )
+      .waitFor();
+    assert.equal(await p.getByText(/Enter as|Reset sample/).count(), 0);
+    assert(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await p.close();
+  }
+  console.log("PASS hosted browser entry and demo project denial");
+} finally {
+  await b.close();
+}

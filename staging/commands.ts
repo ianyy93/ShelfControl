@@ -10,6 +10,7 @@ import {
   id,
   today,
   unit,
+  knownUnit,
   type State,
 } from "../src/v2/domain";
 import assert from "node:assert/strict";
@@ -221,6 +222,7 @@ export function execute(s: State, raw: unknown): State {
     default: {
       const f = c.fields;
       validateAction(f.consume, f.unit);
+      assert(knownUnit(f.unit),"Review legacy unit");
       if (f.requestedCode)
         assert(
           s.products?.some(
