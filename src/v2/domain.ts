@@ -135,6 +135,28 @@ const aliases: Record<string, string> = {
 };
 export const unit = (s: string) =>
   Object.hasOwn(aliases, normal(s)) ? aliases[normal(s)] : normal(s);
+export const groups = {
+  Count: ["pcs", "portion", "head", "bunch", "slice", "dozen"],
+  Packaging: [
+    "pack",
+    "bag",
+    "tray",
+    "carton",
+    "bottle",
+    "can",
+    "box",
+    "jar",
+    "roll",
+    "package",
+    "tub",
+    "case",
+    "pouch",
+  ],
+  Mass: ["g", "kg", "lb", "oz"],
+  Volume: ["ml", "l"],
+};
+export const knownUnit = (u: string) =>
+  Object.values(groups).some((list) => list.includes(unit(u)));
 const factors: Record<string, [string, number]> = {
   g: ["weight", 1],
   kg: ["weight", 1000],
@@ -360,6 +382,12 @@ export function validatePurchase(p: Purchase, s: State) {
     assert(
       l.prepared === undefined || typeof l.prepared === "boolean",
       "Check prepared status",
+    );
+    assert(
+      knownUnit(l.purchaseUnit) &&
+        knownUnit(l.inventoryUnit) &&
+        (!l.basisUnit || knownUnit(l.basisUnit)),
+      "Review unfamiliar units before recording",
     );
     checkPrice(l);
     assert(
@@ -716,7 +744,9 @@ export function dryRun(rows: unknown[]) {
     version: 2,
     items,
     review: items
-      .filter((i) => i.category === "Other" || stock(i).unknown)
+      .filter(
+        (i) => i.category === "Other" || !knownUnit(i.unit) || stock(i).unknown,
+      )
       .map((i) => i.name),
   };
 }

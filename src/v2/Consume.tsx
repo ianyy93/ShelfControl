@@ -1,3 +1,4 @@
+import { UnitSelect } from "./Controls";
 import { useState } from "react";
 import {
   editItem,
@@ -94,9 +95,9 @@ export function ListUnit({ category }: { category: Category }) {
     <>
       <label>
         Inventory unit
-        <input
+        <UnitSelect
           name="unit"
-          list="units"
+
           required
           value={u}
           onChange={(e) => {

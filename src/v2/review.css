@@ -216,3 +216,45 @@ details details {
 .action select {
   width: 100%;
 }
+dialog {
+  max-width: min(90vw, 26rem);
+  border: 0;
+  border-radius: 18px;
+  padding: 24px;
+  color: #163d32;
+}
+dialog::backdrop {
+  background: #08241db0;
+}
+dialog button + button {
+  margin-left: 10px;
+  background: #184e40;
+  color: white;
+}
+label:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+label input[type="checkbox"] {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  margin: 0;
+  accent-color: #184e40;
+}
+summary {
+  min-height: 44px;
+  padding-block: 10px;
+  overflow-wrap: anywhere;
+}
+.line {
+  width: 100%;
+  min-width: 0;
+}
+.line > summary {
+  color: #184e40;
+}
