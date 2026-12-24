@@ -57,3 +57,11 @@ Run CHROMIUM_PATH=/usr/bin/chromium node checks/consume.mjs against the standalo
 History → Reset sample opens a keyboard-accessible in-app dialog. Cancel keeps edits. Restore replaces only the synthetic IndexedDB record in a transaction and opens Inventory on success. Serve the standalone HTML locally and run CHROMIUM_PATH=/usr/bin/chromium node checks/reset.mjs http://127.0.0.1:4193/ShelfControl.html to exercise an iframe without modal permission. The embedded origin must allow IndexedDB.
 
 Entries use native disclosures and keep purchase form controls mounted. Unit menus separate mass (oz is mass), volume, count and packaging. Existing mass/volume stock allows a compatible entry unit. The receipt keeps its original units. No fluid ounce assumption or implicit packaging/count conversion. Unrecognized legacy units need review before new purchases.
+
+### Optional preparation shortcuts
+
+Record purchase goes directly to stock unless a preparation action is selected. For ordinary items expand **Optional prep** only when needed. Meat has a one-tap repack or portion action. Whole pork loin can suggest existing Pork chops when the categories and piece unit match. A completed transformation for the exact source takes precedence. Selecting a pending destination alone does not teach the shortcut. A later same-item repack supersedes the previous transformation.
+
+**Other output…** searches by name and can explicitly create an empty item with category and unit. Creation saves that catalogue item immediately, independently of the purchase. Only confirmed processing creates output stock. Changing the output clears entered yields. Labels, locations and expiry edits stay in place. No weight or count is inferred.
+
+Run checks/outputs.mjs against the same standalone URL as checks/consume.mjs to verify the mobile picker, new output, yield reset and recall after reload.

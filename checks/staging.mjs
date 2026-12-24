@@ -91,7 +91,7 @@ try {
     .getByRole("combobox", { name: "Category" })
     .selectOption("Meat & Seafood");
   await p.getByLabel("Stock quantity (pcs)").fill("9");
-  await p.getByLabel("Preparation").selectOption({ label: "Repack this item" });
+  await p.getByText("Repack this item", { exact: true }).click();
   await click(p, "Save & process now");
   const panel = p
     .locator("details")

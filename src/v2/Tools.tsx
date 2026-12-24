@@ -1,3 +1,4 @@
+import { PrepChoice } from "./PrepChoice";
 import { UnitSelect, ask } from "./Controls";
 import { shortcut, consumeSelected, ordered } from "./domain";
 import { useState } from "react";
@@ -51,6 +52,9 @@ export function Code({
           code,
           variant: sku.variant,
           itemId: i.id,
+          pending: undefined,
+          prepared: false,
+          consume: undefined,
           name: i.name,
           category: i.category,
           inventoryUnit: i.unit,
@@ -314,7 +318,7 @@ export function Pricing({
 }
 export function Process({ s, save, i, b }: Props & { i: Item; b: Batch }) {
   const [target, set] = useState(b.pending || i.id);
-  const t = s.items.find((x) => x.id === target)!;
+  const t = s.items.find((x) => x.id === target) ?? i;
   const [rows, update] = useState([
     { quantity: "", label: "", location: b.location, expires: b.expires || "" },
   ]);
@@ -371,16 +375,18 @@ export function Process({ s, save, i, b }: Props & { i: Item; b: Batch }) {
           Waste ({i.unit})
           <input type="number" step="any" name="waste" defaultValue="0" />
         </label>
-        <label>
-          Output item
-          <select value={target} onChange={(e) => set(e.target.value)}>
-            {s.items.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <PrepChoice
+          s={s}
+          save={save}
+          source={i}
+          value={target}
+          choose={(next) => {
+            if (next && next !== target) {
+              set(next);
+              update(rows.map((r) => ({ ...r, quantity: "" })));
+            }
+          }}
+        />
         {rows.map((r, j) => (
           <fieldset key={j}>
             <legend>Batch {j + 1}</legend>

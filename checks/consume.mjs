@@ -46,7 +46,8 @@ try {
     .getByRole("combobox", { name: "Default consume" })
     .selectOption("whole");
   await fill("Stock quantity (g)", "600");
-  await p.getByLabel("Preparation").selectOption({ label: "Repack this item" });
+  await p.getByText("Optional prep").click();
+  await p.getByText("Repack this item", { exact: true }).click();
   await click("Save & process now");
   const panel = p.locator("main > section").first();
   await click("Process now · Purple millet", panel);

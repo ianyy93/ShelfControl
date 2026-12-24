@@ -1,3 +1,4 @@
+import { PrepChoice } from "./PrepChoice";
 import type { RepoError, Repository } from "./repository";
 const isAuthError = (e: unknown) => {
   if (!e || typeof e !== "object") return false;
@@ -1598,23 +1599,22 @@ export function PurchaseForm({
 
                 <Code {...{ s, save, patch, line: l, store: p.store }} />
                 <Pricing l={l} patch={patch} />
-                <label>
-                  Preparation
-                  <select
-                    value={l.pending || ""}
-                    onChange={(e) => patch({ pending: e.target.value })}
-                  >
-                    <option value="">Ready as purchased</option>
-                    <option value={l.itemId}>Repack this item</option>
-                    {s.items
-                      .filter((i) => i.id !== l.itemId)
-                      .map((i) => (
-                        <option key={i.id} value={i.id}>
-                          Prepare as {i.name}
-                        </option>
-                      ))}
-                  </select>
-                </label>
+                <PrepChoice
+                  key={l.itemId + ":" + l.category}
+                  purchase
+                  s={s}
+                  save={save}
+                  source={
+                    existing ?? {
+                      id: l.itemId,
+                      name: l.name,
+                      category: l.category,
+                      unit: l.inventoryUnit,
+                    }
+                  }
+                  value={l.pending}
+                  choose={(pending) => patch({ pending, prepared: false })}
+                />
                 {!l.pending &&
                   (l.consume ??
                     existing?.consume ??

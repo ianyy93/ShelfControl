@@ -265,3 +265,24 @@ summary {
 .banner p {
   margin: 0 0 8px;
 }
+.prep {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.prep > strong,
+.prep > div {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.prep > button:first-of-type {
+  background: #184e40;
+  color: white;
+}
+.prep button:disabled {
+  opacity: 0.55;
+}

@@ -19,7 +19,7 @@ node checks/host.mjs dist/free/assets
 npm run stage:check
 node checks/resilience.mjs
 # Serve dist on loopback port 4193 in another terminal
-for check in mobile prep consume reset multipacks
+for check in mobile prep consume reset multipacks outputs
 do
   node checks/$check.mjs http://127.0.0.1:4193/ShelfControl.html || exit 1
 done
