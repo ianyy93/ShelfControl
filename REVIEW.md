@@ -65,3 +65,9 @@ Record purchase goes directly to stock unless a preparation action is selected. 
 **Other output…** searches by name and can explicitly create an empty item with category and unit. Creation saves that catalogue item immediately, independently of the purchase. Only confirmed processing creates output stock. Changing the output clears entered yields. Labels, locations and expiry edits stay in place. No weight or count is inferred.
 
 Run checks/outputs.mjs against the same standalone URL as checks/consume.mjs to verify the mobile picker, new output, yield reset and recall after reload.
+
+### Mobile alignment and scrolling
+
+Run `node checks/layout.mjs http://127.0.0.1:4193/ShelfControl.html` against the local standalone build. Use CHROMIUM_PATH for system Chromium or ENGINE=webkit with Playwright WebKit installed. The check covers 320, 375, 390, 430 and 768 CSS pixels, aligned controls, horizontal overflow, scrolling between expanded items, collapsing, and stacked History headings.
+
+Shopping uses a dedicated row for the date and item selector below 375px. Wider phones keep the date and counts together with the plan action below. Item headers taller than 88px scroll away. At viewport heights of 510px or less only the page heading sticks. Physical iOS keyboard, date picker and installed safe areas require device testing.

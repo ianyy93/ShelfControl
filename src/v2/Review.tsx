@@ -115,6 +115,11 @@ export default function Review({
   const [s, set] = useState<State>(repo ? emptyState : sample),
     [tab, go] = useState(0),
     [msg, say] = useState("");
+  useEffect(() => {
+    if (!msg || !ready) return;
+    const timeout = setTimeout(() => say(""), 4800);
+    return () => clearTimeout(timeout);
+  }, [msg, ready]);
   const save: Save = async (edit, message = "Saved", actionKey) => {
     if (inFlightRef.current) {
       say("Save in progress. Wait a moment before retrying.");
@@ -213,6 +218,29 @@ export default function Review({
       channel.onmessage = null;
     };
   }, [repo]);
+  // Long names and enlarged text should scroll away instead of covering the form.
+  useEffect(() => {
+    if (!ready) return;
+    const sizes = new ResizeObserver((entries) => {
+      for (const entry of entries)
+        entry.target.classList.toggle(
+          "tall",
+          entry.target.getBoundingClientRect().height > 88,
+        );
+    });
+    const update = () => {
+      sizes.disconnect();
+      document
+        .querySelectorAll("main details[open] > summary")
+        .forEach((el) => sizes.observe(el));
+    };
+    update();
+    document.addEventListener("toggle", update, true);
+    return () => {
+      sizes.disconnect();
+      document.removeEventListener("toggle", update, true);
+    };
+  }, [ready, tab, s]);
   if (!ready)
     return (
       <main role="status">
@@ -337,44 +365,48 @@ export default function Review({
           />
         ) : (
           <>
-            <h2>Receipts & prices</h2>
-            {s.purchases.map((p) => (
-              <details key={p.id}>
-                <summary>
-                  {p.store} · {p.date}
-                </summary>
-                {p.lines.map((l) => (
-                  <p key={l.id}>
-                    {l.name} · {l.purchased} {l.purchaseUnit}
-                    {l.packsPerBag
-                      ? " × " +
-                        l.packsPerBag +
-                        " packs = " +
-                        l.inventoryQuantity +
-                        " packs"
-                      : ""}{" "}
-                    · {l.totalPrice?.toFixed(2) ?? "No price"}
-                  </p>
-                ))}
-                <pre>{JSON.stringify(p, null, 2)}</pre>
-              </details>
-            ))}
-            <details>
-              <summary>Processing & consumption records</summary>
-              <pre>{JSON.stringify(s.events || [], null, 2)}</pre>
-            </details>
-            <h2>Activity</h2>
-            {s.history
-              .slice()
-              .reverse()
-              .map((h) => (
-                <details key={h.id}>
+            <div className="group">
+              <h2>Receipts & prices</h2>
+              {s.purchases.map((p) => (
+                <details key={p.id}>
                   <summary>
-                    {h.date} · {h.description}
+                    {p.store} · {p.date}
                   </summary>
-                  <pre>{JSON.stringify(h, null, 2)}</pre>
+                  {p.lines.map((l) => (
+                    <p key={l.id}>
+                      {l.name} · {l.purchased} {l.purchaseUnit}
+                      {l.packsPerBag
+                        ? " × " +
+                          l.packsPerBag +
+                          " packs = " +
+                          l.inventoryQuantity +
+                          " packs"
+                        : ""}{" "}
+                      · {l.totalPrice?.toFixed(2) ?? "No price"}
+                    </p>
+                  ))}
+                  <pre>{JSON.stringify(p, null, 2)}</pre>
                 </details>
               ))}
+              <details>
+                <summary>Processing & consumption records</summary>
+                <pre>{JSON.stringify(s.events || [], null, 2)}</pre>
+              </details>
+            </div>
+            <div className="group">
+              <h2>Activity</h2>
+              {s.history
+                .slice()
+                .reverse()
+                .map((h) => (
+                  <details key={h.id}>
+                    <summary>
+                      {h.date} · {h.description}
+                    </summary>
+                    <pre>{JSON.stringify(h, null, 2)}</pre>
+                  </details>
+                ))}
+            </div>
             {!repo && (
               <>
                 <details>
@@ -496,208 +528,224 @@ function Shopping({ s, save }: Props) {
         </label>
         <button>Update plan</button>
       </form>
-      <h2>My list</h2>
-      {s.items
-        .filter((i) => i.shopping > 0)
-        .map((i) => (
+      <div className="group">
+        <h2>My list</h2>
+        {s.items
+          .filter((i) => i.shopping > 0)
+          .map((i) => (
+            <details open key={i.id}>
+              <summary>
+                {i.name}{" "}
+                {s.products?.find((x) => x.code === i.requestedCode)?.variant} ·{" "}
+                {fmt(i.shopping)} {i.shoppingUnit || i.unit}
+              </summary>
+              <button
+                onClick={() =>
+                  save(
+                    editItem(i.id, "Removed from list", (x) => {
+                      x.shopping = 0;
+                      delete x.requestedCode;
+                    }),
+                  )
+                }
+              >
+                Remove
+              </button>
+            </details>
+          ))}
+        {item && (
+          <form
+            className="list-add"
+            onSubmit={(e) => {
+              e.preventDefault();
+              add(item, +val(new FormData(e.currentTarget), "count"));
+            }}
+          >
+            <label>
+              Item
+              <select
+                aria-label="List item"
+                value={key}
+                onChange={(e) => pick(e.target.value)}
+              >
+                {s.items.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {item.unit}
+              <input
+                required
+                type="number"
+                name="count"
+                min=".001"
+                step="any"
+                defaultValue="1"
+              />
+            </label>
+            <button>Add</button>
+          </form>
+        )}
+        <details>
+          <summary>Add a new item to my list</summary>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const form = e.currentTarget,
+                f = new FormData(form),
+                name = val(f, "name"),
+                unit = val(f, "unit"),
+                category = val(f, "cat") as Item["category"];
+              if (
+                await save((x) => {
+                  if (
+                    !name ||
+                    !unit ||
+                    x.items.some(
+                      (i) => i.name.toLowerCase() === name.toLowerCase(),
+                    )
+                  )
+                    throw Error("Choose a new name and unit");
+                  const action = val(f, "action"),
+                    consume =
+                      action === "manual" || action === "whole"
+                        ? action
+                        : Number(action);
+                  validateAction(consume, unit);
+                  const entry: Item = {
+                    consume,
+                    name,
+                    id: id(),
+                    unit: canonical(unit),
+                    category,
+                    batches: [],
+                    policy: defaultPolicy(category),
+                    shopping: +val(f, "qty"),
+                    reserve: 0,
+                  };
+                  return {
+                    ...x,
+                    items: [...x.items, entry],
+                    revision: x.revision + 1,
+                  };
+                })
+              ) {
+                form.reset();
+                resetForm((x) => x + 1);
+                setCategory("Other");
+              }
+            }}
+          >
+            <label>
+              Name
+              <input required name="name" />
+            </label>
+            <label>
+              Category
+              <select
+                name="cat"
+                defaultValue="Other"
+                onChange={(e) =>
+                  setCategory(e.target.value as Item["category"])
+                }
+              >
+                {categories.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Quantity
+              <input
+                name="qty"
+                type="number"
+                step="any"
+                min=".001"
+                required
+                defaultValue="1"
+              />
+            </label>
+            <div key={reset}>
+              <ListUnit category={categoryChoice} />
+            </div>
+            <button>Add new</button>
+          </form>
+        </details>
+      </div>
+      <div className="group">
+        <h2>Suggestions</h2>
+        {r.weekly.map((w) => (
+          <section key={w.category}>
+            <b>{w.category}</b>
+            <p>
+              {fmt(w.meals)} meals covered · {fmt(w.gap)} more needed{" "}
+              {w.unknown > 0 && "· Check unknown batches"}
+            </p>
+            {w.pending && (
+              <p>Review pending preparation before shopping. Yield unknown.</p>
+            )}
+            {!w.pending &&
+              w.gap > 0 &&
+              s.items
+                .filter(
+                  (i) => i.category === w.category && i.policy === "weekly",
+                )
+                .map((i) => (
+                  <button key={i.id} onClick={() => add(i, 1)}>
+                    + {i.name} · 1 {i.unit}
+                  </button>
+                ))}
+          </section>
+        ))}
+        {r.reserves.map(({ item: i, gap, quantity, unknown }) => (
           <details open key={i.id}>
             <summary>
-              {i.name}{" "}
-              {s.products?.find((x) => x.code === i.requestedCode)?.variant} ·{" "}
-              {fmt(i.shopping)} {i.shoppingUnit || i.unit}
+              <span>
+                {i.name}
+                <small>
+                  {fmt(quantity)} of {i.reserve} {i.unit} in reserve{" "}
+                  {unknown > 0 && "· Check unknown stock"}
+                </small>
+              </span>
             </summary>
-            <button
-              onClick={() =>
-                save(
-                  editItem(i.id, "Removed from list", (x) => {
-                    x.shopping = 0;
-                    delete x.requestedCode;
-                  }),
-                )
-              }
-            >
-              Remove
-            </button>
+            {i.shopping >= gap ? (
+              <small>On list</small>
+            ) : (
+              <button
+                onClick={() =>
+                  save(
+                    editItem(i.id, "Reserve listed", (x) => {
+                      x.shopping = Math.max(x.shopping, gap);
+                    }),
+                  )
+                }
+              >
+                + {fmt(gap - i.shopping)}
+              </button>
+            )}
           </details>
         ))}
-      {item && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            add(item, +val(new FormData(e.currentTarget), "count"));
-          }}
-        >
-          <select
-            aria-label="List item"
-            value={key}
-            onChange={(e) => pick(e.target.value)}
-          >
-            {s.items.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.name}
-              </option>
-            ))}
-          </select>
-          <label>
-            {item.unit}
-            <input
-              required
-              type="number"
-              name="count"
-              min=".001"
-              step="any"
-              defaultValue="1"
-            />
-          </label>
-          <button>Add</button>
-        </form>
-      )}
-      <details>
-        <summary>Add a new item to my list</summary>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const form = e.currentTarget,
-              f = new FormData(form),
-              name = val(f, "name"),
-              unit = val(f, "unit"),
-              category = val(f, "cat") as Item["category"];
-            if (
-              await save((x) => {
-                if (
-                  !name ||
-                  !unit ||
-                  x.items.some(
-                    (i) => i.name.toLowerCase() === name.toLowerCase(),
-                  )
-                )
-                  throw Error("Choose a new name and unit");
-                const action = val(f, "action"),
-                  consume =
-                    action === "manual" || action === "whole"
-                      ? action
-                      : Number(action);
-                validateAction(consume, unit);
-                const entry: Item = {
-                  consume,
-                  name,
-                  id: id(),
-                  unit: canonical(unit),
-                  category,
-                  batches: [],
-                  policy: defaultPolicy(category),
-                  shopping: +val(f, "qty"),
-                  reserve: 0,
-                };
-                return {
-                  ...x,
-                  items: [...x.items, entry],
-                  revision: x.revision + 1,
-                };
-              })
-            ) {
-              form.reset();
-              resetForm((x) => x + 1);
-              setCategory("Other");
-            }
-          }}
-        >
-          <label>
-            Name
-            <input required name="name" />
-          </label>
-          <label>
-            Category
-            <select
-              name="cat"
-              defaultValue="Other"
-              onChange={(e) => setCategory(e.target.value as Item["category"])}
-            >
-              {categories.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Quantity
-            <input
-              name="qty"
-              type="number"
-              step="any"
-              min=".001"
-              required
-              defaultValue="1"
-            />
-          </label>
-          <div key={reset}>
-            <ListUnit category={categoryChoice} />
-          </div>
-          <button>Add new</button>
-        </form>
-      </details>
-      <h2>Suggestions</h2>
-      {r.weekly.map((w) => (
-        <section key={w.category}>
-          <b>{w.category}</b>
-          <p>
-            {fmt(w.meals)} meals covered · {fmt(w.gap)} more needed{" "}
-            {w.unknown > 0 && "· Check unknown batches"}
+      </div>
+      <div className="group">
+        <h2>Set aside for {s.plannedSoups} soups</h2>
+        {r.soups.map(({ item, batch }) => (
+          <p key={batch.id}>
+            {item.name} · {batch.quantity ?? "?"} {item.unit}
           </p>
-          {w.pending && (
-            <p>Review pending preparation before shopping. Yield unknown.</p>
-          )}
-          {!w.pending &&
-            w.gap > 0 &&
-            s.items
-              .filter((i) => i.category === w.category && i.policy === "weekly")
-              .map((i) => (
-                <button key={i.id} onClick={() => add(i, 1)}>
-                  + {i.name} · 1 {i.unit}
-                </button>
-              ))}
-        </section>
-      ))}
-      {r.reserves.map(({ item: i, gap, quantity, unknown }) => (
-        <details open key={i.id}>
-          <summary>
-            <span>
-              {i.name}
-              <small>
-                {fmt(quantity)} of {i.reserve} {i.unit} in reserve{" "}
-                {unknown > 0 && "· Check unknown stock"}
-              </small>
-            </span>
-          </summary>
-          {i.shopping >= gap ? (
-            <small>On list</small>
-          ) : (
-            <button
-              onClick={() =>
-                save(
-                  editItem(i.id, "Reserve listed", (x) => {
-                    x.shopping = Math.max(x.shopping, gap);
-                  }),
-                )
-              }
-            >
-              + {fmt(gap - i.shopping)}
-            </button>
-          )}
-        </details>
-      ))}
-      <h2>Set aside for {s.plannedSoups} soups</h2>
-      {r.soups.map(({ item, batch }) => (
-        <p key={batch.id}>
-          {item.name} · {batch.quantity ?? "?"} {item.unit}
-        </p>
-      ))}
-      <h2>Expiry through {s.nextShop}</h2>
-      {r.expiring.map(({ item, batch }) => (
-        <p key={batch.id}>
-          {item.name} · {batch.label} {batch.expires}{" "}
-          {batch.expires! < today() && "· Expired"}
-        </p>
-      ))}
+        ))}
+      </div>
+      <div className="group">
+        <h2>Expiry through {s.nextShop}</h2>
+        {r.expiring.map(({ item, batch }) => (
+          <p key={batch.id}>
+            {item.name} · {batch.label} {batch.expires}{" "}
+            {batch.expires! < today() && "· Expired"}
+          </p>
+        ))}
+      </div>
     </>
   );
 }
@@ -1236,7 +1284,7 @@ export function PurchaseForm({
               ...bagCount(bags ? l.purchased : 1, n),
             });
           return (
-            <section key={l.id}>
+            <section className="purchase-entry" key={l.id}>
               <details className="line" open>
                 <summary>
                   Item {j + 1} · {l.name || "New item"} ·{" "}
