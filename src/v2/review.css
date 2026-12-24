@@ -462,3 +462,10 @@ section > h2 {
   margin-inline-end: 5px;
   max-width: calc(100% - 5px);
 }
+.suggestion-settings > label:first-child,
+.suggestion-settings > small {
+  flex-basis: 100%;
+}
+.suggestion-settings > label[hidden] {
+  display: none;
+}

@@ -681,8 +681,8 @@ function Shopping({ s, save }: Props) {
           <section key={w.category}>
             <b>{w.category}</b>
             <p>
-              {fmt(w.meals)} meals covered · {fmt(w.gap)} more needed{" "}
-              {w.unknown > 0 && "· Check unknown batches"}
+              Estimated coverage · {fmt(w.meals)} meals covered · {fmt(w.gap)}{" "}
+              more needed {w.unknown > 0 && "· Check unknown batches"}
             </p>
             {w.pending && (
               <p>Review pending preparation before shopping. Yield unknown.</p>
@@ -749,6 +749,99 @@ function Shopping({ s, save }: Props) {
     </>
   );
 }
+const suggestionNames = {
+  weekly: "Weekly meal plan",
+  reserve: "Keep minimum stock",
+  manual: "Buy as needed",
+} satisfies Record<Item["policy"], string>;
+
+function SuggestionSettings({
+  item,
+  save,
+}: {
+  key?: string;
+  item: Item;
+  save: Save;
+}) {
+  const [policy, setPolicy] = useState(item.policy);
+  const weekly = policy === "weekly";
+  const manual = policy === "manual";
+  return (
+    <form
+      className="suggestion-settings"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const f = new FormData(e.currentTarget);
+        save(
+          editItem(item.id, "Updated planning", (x) => {
+            x.policy = policy;
+            // Inactive settings stay on the item for a later switch back.
+            if (!manual) x.reserve = +val(f, "reserve");
+            if (weekly)
+              x.mealsPerUnit = val(f, "rate") ? +val(f, "rate") : undefined;
+          }),
+        );
+      }}
+    >
+      <label>
+        Shopping suggestions
+        <select
+          name="policy"
+          value={policy}
+          onChange={(e) => setPolicy(e.target.value as Item["policy"])}
+        >
+          {Object.entries(suggestionNames).map(([value, name]) => (
+            <option key={value} value={value}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <small aria-live="polite">
+        {weekly ? (
+          <>
+            Meal coverage combines weekly items across the {item.category}{" "}
+            category. Batch estimates override the per-unit estimate. Without
+            either, coverage is unknown. A minimum sets aside this item only and
+            suggests a top-up if it runs low.
+          </>
+        ) : manual ? (
+          "No restock suggestions, even when empty. Add this item yourself."
+        ) : (
+          "Suggest a top-up when this item falls below its minimum. Other items in the category don’t count. Set 0 to turn off top-ups."
+        )}
+        {!manual && " You decide what goes on the list."}
+      </small>
+      <label hidden={!weekly}>
+        Estimated meals per {item.unit} (optional)
+        <input
+          name="rate"
+          type="number"
+          min="0"
+          max="100000000"
+          step="any"
+          disabled={!weekly}
+          defaultValue={item.mealsPerUnit}
+        />
+      </label>
+      <label hidden={manual}>
+        Item minimum ({item.unit}){weekly && " · optional"}
+        <input
+          name="reserve"
+          type="number"
+          min="0"
+          max="100000000"
+          step="any"
+          disabled={manual}
+          required={!weekly && !manual}
+          defaultValue={item.reserve}
+        />
+      </label>
+      <button>Save suggestions</button>
+    </form>
+  );
+}
+
 function Inventory({ s, save }: Props) {
   const [cat, C] = useState(""),
     [loc, L] = useState("");
@@ -818,7 +911,7 @@ function Inventory({ s, save }: Props) {
                   )}
                 </b>
                 <small>
-                  {i.category} · {i.policy}
+                  {i.category} · {suggestionNames[i.policy]}
                 </small>
               </summary>
               <div key={i.unit + String(i.consume)}>
@@ -1023,7 +1116,7 @@ function Inventory({ s, save }: Props) {
                         />
                       </label>
                       <label>
-                        Batch meals
+                        Estimated meals for this batch (optional)
                         <input
                           type="number"
                           step="any"
@@ -1043,49 +1136,16 @@ function Inventory({ s, save }: Props) {
                     </form>
                   </section>
                 ))}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const f = new FormData(e.currentTarget);
-                  save(
-                    editItem(i.id, "Updated planning", (x) => {
-                      x.policy = val(f, "policy") as Item["policy"];
-                      x.reserve = +val(f, "reserve");
-                      x.mealsPerUnit = val(f, "rate")
-                        ? +val(f, "rate")
-                        : undefined;
-                    }),
-                  );
-                }}
-              >
-                <label>
-                  Policy
-                  <select name="policy" defaultValue={i.policy}>
-                    {["weekly", "reserve", "manual"].map((p) => (
-                      <option key={p}>{p}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Reserve ({i.unit})
-                  <input
-                    name="reserve"
-                    type="number"
-                    step="any"
-                    defaultValue={i.reserve}
-                  />
-                </label>
-                <label>
-                  Meals / {i.unit}
-                  <input
-                    name="rate"
-                    type="number"
-                    step="any"
-                    defaultValue={i.mealsPerUnit}
-                  />
-                </label>
-                <button>Save policy</button>
-              </form>
+              <SuggestionSettings
+                key={JSON.stringify([
+                  i.unit,
+                  i.policy,
+                  i.reserve,
+                  i.mealsPerUnit,
+                ])}
+                item={i}
+                save={save}
+              />
             </details>
           );
         })}
