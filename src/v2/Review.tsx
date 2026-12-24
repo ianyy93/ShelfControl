@@ -1,4 +1,15 @@
-import type { Repository } from "./repository";
+import type { RepoError, Repository } from "./repository";
+const isAuthError = (e: unknown) => {
+  if (!e || typeof e !== "object") return false;
+  const err = e as RepoError & { code?: string };
+  return (
+    err.authError === true ||
+    err.status === 401 ||
+    err.status === 403 ||
+    err.code === "permission-denied" ||
+    err.code === "unauthenticated"
+  );
+};
 import { UnitSelect, ask } from "./Controls";
 import { Setting, Action, ListUnit } from "./Consume";
 import {
@@ -15,7 +26,7 @@ import {
 } from "./domain";
 import { Code, Process, Pricing, Units } from "./Tools";
 import { market } from "./sample";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ShoppingBasket,
   PackageOpen,
@@ -50,46 +61,151 @@ const displayUnit = (n: number | null, u: string) =>
   n !== 1 && ["pack", "portion"].includes(u) ? u + "s" : u;
 const fmt = (n: number) => +n.toFixed(3);
 const val = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
-type Save = (edit: Edit, message?: string) => Promise<boolean>;
+type Save = (
+  edit: Edit,
+  message?: string,
+  actionKey?: string,
+) => Promise<boolean>;
+type PendingOp = {
+  key: string;
+  label: string;
+  edit: Edit;
+  signature: string;
+};
+const emptyState: State = {
+  revision: -1,
+  plannedMeals: 0,
+  plannedSoups: 0,
+  nextShop: today(),
+  items: [],
+  purchases: [],
+  history: [],
+};
 const tabs = ["Shopping", "Inventory", "Record purchase", "History"];
 export default function Review({
   repo,
   scanner,
+  onAuthError,
 }: {
   key?: string;
   repo?: Repository;
   scanner?: (file: File, s: State) => Promise<Purchase>;
+  onAuthError?: () => void;
 } = {}) {
   const [ready, start] = useState(!repo);
+  const [syncError, setSyncError] = useState("");
+  const [pending, setPending] = useState<PendingOp | null>(null);
+  const inFlightRef = useRef(false);
   const apply = (next: State) => {
     set((old: State) => (next.revision >= old.revision ? next : old));
+    setSyncError("");
     start(true);
   };
+  const failClosed = (message = "Access denied") => {
+    repo?.clearPending?.();
+    setPending(null);
+    setSyncError("");
+    set(emptyState);
+    start(false);
+    say(message);
+    onAuthError?.();
+  };
 
-  const [s, set] = useState(sample),
+  const [s, set] = useState<State>(repo ? emptyState : sample),
     [tab, go] = useState(0),
     [msg, say] = useState("");
-  const save: Save = async (edit, message = "Saved") => {
+  const save: Save = async (edit, message = "Saved", actionKey) => {
+    if (inFlightRef.current) {
+      say("Save in progress. Wait a moment before retrying.");
+      return false;
+    }
+    if (
+      repo &&
+      pending &&
+      (!actionKey || pending.signature !== actionKey)
+    ) {
+      say(
+        "Previous action outcome is uncertain. Retry it or check History before making another change.",
+      );
+      return false;
+    }
+    const opKey =
+      repo && pending && actionKey && pending.signature === actionKey
+        ? pending.key
+        : id();
+    const isRetry = !!(repo && pending && opKey === pending.key);
+    inFlightRef.current = true;
     try {
-      const next = repo ? await repo.commit(id(), edit) : await transact(edit);
+      const next = repo
+        ? isRetry && repo.retry
+          ? await repo.retry(opKey)
+          : await repo.commit(opKey, edit)
+        : await transact(edit);
       if (repo) apply(next);
       else {
         set(next);
         channel.postMessage(1);
       }
+      setPending(null);
       say(message);
       return true;
     } catch (e) {
-      say(String(e));
+      if (repo && isAuthError(e)) {
+        failClosed("Access denied");
+        return false;
+      }
+      const err = e as RepoError;
+      if (repo && err.ambiguous) {
+        setPending({
+          key: opKey,
+          label: message,
+          edit,
+          signature: actionKey || opKey,
+        });
+        say(err.message);
+        return false;
+      }
+      if (isRetry && err.status !== 429) {
+        setPending(null);
+      }
+      say(err.message || String(e));
       return false;
+    } finally {
+      inFlightRef.current = false;
+    }
+  };
+  const retryPending = async () => {
+    if (!pending) return;
+    await save(pending.edit, pending.label, pending.signature);
+  };
+  const retrySync = async () => {
+    if (!repo?.refresh) return;
+    try {
+      apply(await repo.refresh());
+    } catch (e) {
+      if (isAuthError(e)) failClosed("Access denied");
+      else setSyncError((e as Error).message || "Sync unavailable.");
     }
   };
   useEffect(() => {
     if (repo)
-      return repo.subscribe(apply, (e) => {
-        start(false);
-        say(e.message);
-      });
+      return repo.subscribe(
+        apply,
+        (e) => {
+          if (isAuthError(e)) failClosed("Access denied");
+          else {
+            start(false);
+            say(e.message);
+          }
+        },
+        (e) => {
+          if (!e) setSyncError("");
+          else
+            setSyncError(
+              "Sync paused — connection or service limit issue. Unsaved drafts are preserved.",
+            );
+        },
+      );
     const refresh = () =>
       transact()
         .then(set)
@@ -111,6 +227,45 @@ export default function Review({
         <small>{repo?.label ?? "PRIVATE SAMPLE · Offline"}</small>
       </header>
       <main>
+        {syncError && (
+          <section className="banner" role="status">
+            <p>{syncError}</p>
+            <button type="button" onClick={() => void retrySync()}>
+              Retry sync
+            </button>
+          </section>
+        )}
+        {pending && (
+          <section className="banner" role="alert">
+            <p>
+              Outcome uncertain for: <b>{pending.label}</b>. Retrying reuses the
+              exact operation key and command so it will not repeat. Check
+              History before starting a new change.
+            </p>
+            <button type="button" onClick={() => void retryPending()}>
+              Retry same action
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await retrySync();
+                go(3);
+                scrollTo(0, 0);
+              }}
+            >
+              Check History
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                repo?.clearPending?.(pending.key);
+                setPending(null);
+              }}
+            >
+              Dismiss after checking
+            </button>
+          </section>
+        )}
         <h1>{tabs[tab]}</h1>
         {repo &&
           tab === 1 &&
@@ -671,6 +826,12 @@ function Inventory({ s, save }: Props) {
                               i.unit +
                               " · " +
                               i.name,
+                            "consume:" +
+                              i.id +
+                              ":" +
+                              b.id +
+                              ":" +
+                              shortcut(i, b)!.quantity,
                           )
                         }
                       >
@@ -712,26 +873,55 @@ function Inventory({ s, save }: Props) {
                               });
                             }),
                           );
-                        save((x) => {
-                          const latest = x.items
-                            .find((item) => item.id === i.id)
-                            ?.batches.find((row) => row.id === b.id);
-                          if (JSON.stringify(latest) !== JSON.stringify(b))
-                            throw Error("Batch changed. Review again.");
-                          return changeBatch(
-                            x,
-                            i.id,
-                            b.id,
-                            kind === "split"
-                              ? { kind, quantity, location, label, newId: id() }
-                              : kind === "resolve"
-                                ? { kind, quantity, unit: i.unit }
-                                : {
-                                    kind: "consume",
-                                    quantity: kind === "all" ? null : quantity,
-                                  },
-                          );
-                        });
+                        const batchAction =
+                          kind === "split"
+                            ? { kind, quantity, location, label }
+                            : kind === "resolve"
+                              ? { kind, quantity, unit: i.unit }
+                              : {
+                                  kind: "consume",
+                                  quantity: kind === "all" ? null : quantity,
+                                };
+                        save(
+                          (x) => {
+                            const latest = x.items
+                              .find((item) => item.id === i.id)
+                              ?.batches.find((row) => row.id === b.id);
+                            if (JSON.stringify(latest) !== JSON.stringify(b))
+                              throw Error("Batch changed. Review again.");
+                            return changeBatch(
+                              x,
+                              i.id,
+                              b.id,
+                              batchAction.kind === "split"
+                                ? {
+                                    kind: "split",
+                                    quantity,
+                                    location,
+                                    label,
+                                    newId: id(),
+                                  }
+                                : batchAction.kind === "resolve"
+                                  ? {
+                                      kind: "resolve",
+                                      quantity,
+                                      unit: i.unit,
+                                    }
+                                  : {
+                                      kind: "consume",
+                                      quantity:
+                                        kind === "all" ? null : quantity,
+                                    },
+                            );
+                          },
+                          (kind || "Updated") + " · " + i.name,
+                          "batch:" +
+                            i.id +
+                            ":" +
+                            b.id +
+                            ":" +
+                            JSON.stringify(batchAction),
+                        );
                       }}
                     >
                       <label>
@@ -990,7 +1180,11 @@ export function PurchaseForm({
             ),
           };
           if (
-            await save((x) => recordPurchase(x, receipt), "Purchase recorded")
+            await save(
+              (x) => recordPurchase(x, receipt),
+              "Purchase recorded",
+              "purchase:" + receipt.id + ":" + JSON.stringify(receipt.lines),
+            )
           ) {
             set(fresh());
             if (now) onPrep?.();

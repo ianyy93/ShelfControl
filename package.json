@@ -20,7 +20,7 @@
     "host:check": "node checks/host.mjs && tsx staging/profile.ts",
     "host:package": "npm run host:build && tar -czf dist/isolated-stage.tgz package.json package-lock.json staging/package.json staging/package-lock.json staging/host.cjs staging/host/firestore.rules dist/hosted",
     "host:emulator": "tsx staging/host-check.ts",
-    "free:build": "vite build --mode hosted --target esnext --outDir dist/free/assets && esbuild staging/free/worker.mjs --platform=browser --external:node:* --format=esm --bundle --outfile=dist/free/worker.mjs",
+    "free:build": "vite build --mode hosted --target esnext --outDir dist/free/assets && node staging/free/headers.mjs && esbuild staging/free/worker.mjs --platform=browser --external:node:* --format=esm --bundle --outfile=dist/free/worker.mjs",
     "free:check": "node staging/free/check.mjs"
   },
   "dependencies": {

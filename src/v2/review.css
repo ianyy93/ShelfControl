@@ -258,3 +258,10 @@ summary {
 .line > summary {
   color: #184e40;
 }
+.banner {
+  background: #fff6e0;
+  border-color: #d9b066;
+}
+.banner p {
+  margin: 0 0 8px;
+}

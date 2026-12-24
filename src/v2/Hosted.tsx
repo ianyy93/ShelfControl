@@ -45,6 +45,7 @@ export default function Hosted() {
         show("");
         set([]);
         pick("");
+        warn("");
         user(u?.uid || "");
       }),
     [],
@@ -54,11 +55,16 @@ export default function Hosted() {
     let active = true;
     request(db, "", { action: "lists" })
       .then((rows) => {
-        if (active) set(rows);
+        if (active) {
+          set(rows);
+          warn("");
+        }
       })
       .catch(() => {
         if (active) {
+          show("");
           set([]);
+          pick("");
           warn("Access denied");
         }
       });
@@ -81,6 +87,12 @@ export default function Hosted() {
         : undefined,
     [uid, list],
   );
+  const clearOnAuthError = () => {
+    show("");
+    set([]);
+    pick("");
+    warn("Access denied");
+  };
   return (
     <>
       <section>
@@ -178,12 +190,13 @@ export default function Hosted() {
             <output>{ticket}</output>
           </details>
         )}
-        {error}
+        {error && <p role="alert">{error}</p>}
       </section>
       {repo && (
         <Review
           key={uid + selected}
           repo={repo}
+          onAuthError={clearOnAuthError}
           scanner={async (file, s) => {
             if (!cfg.scan)
               throw Error("Receipt scanning is disabled for staging");

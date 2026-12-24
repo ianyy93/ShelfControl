@@ -8,8 +8,19 @@ for (const file of readdirSync(dir + "/assets").filter((n) =>
 ))
   assert.doesNotMatch(
     readFileSync(dir + "/assets/" + file, "utf8"),
-    /demo-shelfcontrol|Enter as alice|demo-only/,
+    /demo-shelfcontrol|Enter as alice|demo-only|SC_LOOKUP_KEY/,
   );
+if (dir === "dist/free/assets") {
+  const hdrs = readFileSync(dir + "/_headers", "utf8");
+  for (const required of [
+    "Cross-Origin-Opener-Policy: same-origin-allow-popups",
+    "X-Frame-Options: DENY",
+    "X-Content-Type-Options: nosniff",
+    "Referrer-Policy: no-referrer",
+    "Cache-Control: no-store",
+  ])
+    assert(hdrs.includes(required), "missing header rule: " + required);
+}
 const b = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {
   for (const projectId of ["demo-shelfcontrol", "sc-stage-fixture"]) {

@@ -37,14 +37,50 @@ async function call(action, fields = {}, uid = "tester1", expected = 200) {
 }
 try {
   assert.equal((await mf.dispatchFetch(origin + "/config.json")).status, 200);
+  const cfgRes = await mf.dispatchFetch(origin + "/config.json");
+  assert.equal(cfgRes.headers.get("X-Content-Type-Options"), "nosniff");
+  assert.equal(cfgRes.headers.get("Referrer-Policy"), "no-referrer");
+  assert.equal(cfgRes.headers.get("X-Frame-Options"), "DENY");
+  assert.equal(
+    cfgRes.headers.get("Cross-Origin-Opener-Policy"),
+    "same-origin-allow-popups",
+  );
+  assert.equal(
+    (await mf.dispatchFetch(origin + "/config.json", { method: "POST" }))
+      .status,
+    405,
+  );
   await call("create", { name: "No" }, "tester1", 403);
-  console.log("PASS actual Worker boot and invalid token denial");
+  const emptyRes = await mf.dispatchFetch(origin + "/api/household", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      Authorization: "Bearer tester1",
+      "Content-Type": "application/json",
+    },
+  });
+  assert.equal(emptyRes.status, 403);
+  console.log("PASS actual Worker boot, security headers, and invalid token denial");
 } finally {
   await mf.dispose();
 }
+const secretBlockedMf = new Miniflare({
+  ...opts,
+  bindings: { ...opts.bindings, GEMINI_API_KEY: "should-be-rejected" },
+  script: readFileSync("dist/free/worker.mjs", "utf8"),
+});
+try {
+  assert.equal(
+    (await secretBlockedMf.dispatchFetch(origin + "/config.json")).status,
+    403,
+  );
+  console.log("PASS GEMINI_API_KEY secret rejected fail-closed");
+} finally {
+  await secretBlockedMf.dispose();
+}
 const fixture = await build({
   stdin: {
-    contents: `import {gateway} from "./worker.mjs";import {convertSnapshot} from "../core";import {database} from "./database.mjs";const test=gateway(async uid=>uid);export default {fetch(req,env){const url=new URL(req.url);if(url.pathname==="/test")return convertSnapshot(database(env.DB),"legacy",url.search.slice(1)).then(n=>Response.json(n));return test.fetch(req,env)}}`,
+    contents: `import {gateway} from "./worker.mjs";import {convertSnapshot} from "../core";import {database} from "./database.mjs";const test=gateway(async uid=>uid);export default {fetch(req,env){const url=new URL(req.url);if(url.pathname==="/test")return convertSnapshot(database(env.DB),"legacy",url.search.slice(1)).then(n=>Response.json(n));if(url.pathname==="/budget"){let prep=0,batches=0,maxWrites=0;const real=env.DB;const db={prepare:(q)=>{prep++;return real.prepare(q)},batch:(stmts)=>{batches++;maxWrites=Math.max(maxWrites,stmts.length);return real.batch(stmts)}};const nextReq=new Request(url.origin+"/api/household",req);return test.fetch(nextReq,{...env,DB:db}).then(async r=>{const txt=await r.text();return new Response(txt,{status:r.status,headers:{"X-D1-Prep":String(prep),"X-D1-Batch":String(batches),"X-D1-Max-Batch":String(maxWrites),"Content-Type":"application/json"}})})}return test.fetch(req,env)}}`,
     resolveDir: "staging/free",
   },
   write: false,
@@ -56,13 +92,25 @@ const fixture = await build({
 mf = new Miniflare({ ...opts, script: fixture.outputFiles[0].text });
 try {
   const db = await mf.getD1Database("DB");
+  await call("lists", {}, "tester1", 503);
   await db.exec(readFileSync("staging/free/schema.sql", "utf8").trim());
   await call("create", { name: "No" }, "outsider", 403);
+  const noBodyRes = await mf.dispatchFetch(origin + "/api/household", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      Authorization: "Bearer tester1",
+      "Content-Type": "application/json",
+    },
+  });
+  assert.equal(noBodyRes.status, 400);
   house = (await call("create", { name: "Kitchen" })).house;
   assert.equal((await call("lists"))[0].id, house);
   await call("read", {}, "tester2", 403);
   const { token } = await call("invite", { target: "tester2" });
   await call("join", { token }, "tester2");
+  const expiredInvite = await call("invite", { target: "outsider" });
+  assert.ok(expiredInvite.token);
   const plan = {
     key: "test",
     revision: 0,
@@ -77,6 +125,24 @@ try {
   assert.deepEqual(
     both.map((x) => x.revision),
     [1, 1],
+  );
+  // Canonical digest replay: reordered keys under the same key succeed as replay.
+  const reordered = {
+    key: "test",
+    revision: 0,
+    command: {
+      nextShop: "2027-01-01",
+      plannedSoups: 1,
+      plannedMeals: 3,
+      kind: "plan",
+    },
+  };
+  assert.equal((await call("commit", reordered)).revision, 1);
+  await call(
+    "commit",
+    { ...plan, command: { ...plan.command, plannedMeals: 4 } },
+    "tester1",
+    409,
   );
   await call("commit", { ...plan, key: "other" }, "tester2", 409);
   assert.deepEqual(await call("read", { since: 1 }), { unchanged: true });
@@ -129,10 +195,117 @@ try {
   assert.equal(after.items[0].batches[0].quantity, 1);
   assert.equal(after.purchases[0].lines[0].purchaseUnit, "kg");
   console.log(
-    "PASS weighted purchase, preserved basis and concurrent consumption replay",
+    "PASS weighted purchase, preserved basis, canonical digest replay and concurrent consumption replay",
   );
   await call("remove", { target: "tester2" });
   await call("read", {}, "tester2", 403);
+  // Invite expiry enforcement in D1.
+  const freshInvite = await call("invite", { target: "tester2" });
+  const prefix = "lists/" + house + "/invites/";
+  const inviteRows = await db
+    .prepare("SELECT path, value FROM docs WHERE substr(path, 1, ?) = ?")
+    .bind(prefix.length, prefix)
+    .all();
+  for (const row of inviteRows.results) {
+    const parsed = JSON.parse(row.value);
+    if (parsed.uid === "tester2") {
+      await db
+        .prepare("UPDATE docs SET value=? WHERE path=?")
+        .bind(
+          JSON.stringify({ ...parsed, expires: Date.now() - 1000 }),
+          row.path,
+        )
+        .run();
+    }
+  }
+  await call("join", { token: freshInvite.token }, "tester2", 403);
+  // Realistic 10-chunk (~620 KiB) household state & D1 Free query/mutation budget check.
+  const bigState = {
+    ...state,
+    revision: 5,
+    history: Array.from({ length: 6500 }, (_, i) => ({
+      id: "h" + i,
+      date: "2026-01-01",
+      description:
+        "Recorded weekly purchase and portioned prepared freezer batch #" + i,
+    })),
+  };
+  const encoded = Buffer.from(JSON.stringify(bigState));
+  const chunkCount = Math.ceil(encoded.length / 65536);
+  assert(
+    chunkCount >= 9 && chunkCount <= 12,
+    "expected 9-12 chunks, got " + chunkCount,
+  );
+  await db
+    .prepare("INSERT OR REPLACE INTO docs VALUES(?,?)")
+    .bind("lists/budget", JSON.stringify({ name: "Budget", ownerId: "tester1", members: ["tester1"] }))
+    .run();
+  await db
+    .prepare("INSERT OR REPLACE INTO docs VALUES(?,?)")
+    .bind(
+      "lists/budget/sync/head",
+      JSON.stringify({ version: 3, revision: 5, count: chunkCount, active: true }),
+    )
+    .run();
+  for (let i = 0; i < chunkCount; i++) {
+    await db
+      .prepare("INSERT OR REPLACE INTO docs VALUES(?,?)")
+      .bind(
+        "lists/budget/chunks/" + i,
+        JSON.stringify({
+          bytes: encoded.subarray(i * 65536, (i + 1) * 65536).toString("base64"),
+        }),
+      )
+      .run();
+  }
+  const budgetCall = async (body) => {
+    const r = await mf.dispatchFetch(origin + "/budget", {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        Authorization: "Bearer tester1",
+        "Content-Type": "application/json",
+        "X-Household": "budget",
+      },
+      body: JSON.stringify(body),
+    });
+    assert.equal(r.status, 200);
+    return {
+      prep: Number(r.headers.get("X-D1-Prep")),
+      batch: Number(r.headers.get("X-D1-Batch")),
+      maxWrite: Number(r.headers.get("X-D1-Max-Batch")),
+      json: await r.json(),
+    };
+  };
+  const unchanged = await budgetCall({ action: "read", since: 5 });
+  assert.deepEqual(unchanged.json, { unchanged: true });
+  assert(unchanged.prep <= 5, "unchanged poll should skip chunk reads");
+  const bigCommit = await budgetCall({
+    action: "commit",
+    revision: 5,
+    key: "big-plan",
+    command: {
+      kind: "plan",
+      plannedMeals: 6,
+      plannedSoups: 2,
+      nextShop: "2027-02-01",
+    },
+  });
+  assert(
+    bigCommit.prep <= 50,
+    "exceeded D1 50-query invocation budget: " + bigCommit.prep,
+  );
+  assert(
+    bigCommit.maxWrite <= 17,
+    "exceeded 16 doc writes + 1 epoch guard: " + bigCommit.maxWrite,
+  );
+  console.log("PASS 10-chunk D1 budget check", {
+    bytes: encoded.length,
+    chunks: chunkCount,
+    unchangedQueries: unchanged.prep,
+    commitQueries: bigCommit.prep,
+    maxBatchStatements: bigCommit.maxWrite,
+  });
   for (const [path, value] of [
     ["lists/legacy", { members: ["tester1"] }],
     [
@@ -155,7 +328,7 @@ try {
   }
   assert.deepEqual(await call("read"), state);
   console.log(
-    "PASS local D1 membership, replay race, stale rejection, revision polling, migration rollback",
+    "PASS local D1 membership, invite expiry, replay race, stale rejection, revision polling, migration rollback",
   );
 } finally {
   await mf.dispose();

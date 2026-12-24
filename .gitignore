@@ -7,3 +7,4 @@ coverage/
 .env*
 !.env.example
 /staging/host.cjs
+/staging/free/wrangler.jsonc
