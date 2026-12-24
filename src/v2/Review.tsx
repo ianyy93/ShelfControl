@@ -1,3 +1,4 @@
+import { PrivateImport } from "./PrivateImport";
 import { PrepChoice } from "./PrepChoice";
 import type { RepoError, Repository } from "./repository";
 const isAuthError = (e: unknown) => {
@@ -87,10 +88,14 @@ export default function Review({
   repo,
   scanner,
   onAuthError,
+  startCopy,
+  endCopy,
 }: {
   key?: string;
   repo?: Repository;
   scanner?: (file: File, s: State) => Promise<Purchase>;
+  startCopy?: (items: Item[]) => Promise<void>;
+  endCopy?: () => Promise<void>;
   onAuthError?: () => void;
 } = {}) {
   const [ready, start] = useState(!repo);
@@ -113,7 +118,7 @@ export default function Review({
   };
 
   const [s, set] = useState<State>(repo ? emptyState : sample),
-    [tab, go] = useState(0),
+    [tab, go] = useState(endCopy ? 1 : 0),
     [msg, say] = useState("");
   useEffect(() => {
     if (!msg || !ready) return;
@@ -355,6 +360,7 @@ export default function Review({
           <Inventory s={s} save={save} />
         ) : tab === 2 ? (
           <PurchaseForm
+            privateMode={!!endCopy}
             scanPhoto={scanner}
             s={s}
             save={save}
@@ -365,7 +371,47 @@ export default function Review({
           />
         ) : (
           <>
+            {startCopy && !repo && <PrivateImport start={startCopy} />}
             <div className="group">
+              {endCopy && (
+                <>
+                  <h2>Private copy · this browser</h2>
+                  <p>
+                    Saved locally in this browser. Nothing syncs to your
+                    household.
+                  </p>
+                  <button
+                    onClick={async () => {
+                      if (
+                        await ask(
+                          "Delete this browser’s private test copy and all its edits? The original file and live household are unchanged.",
+                          "Return to sample",
+                        )
+                      ) {
+                        try {
+                          await endCopy();
+                        } catch {
+                          say(
+                            "Could not end the test. Reload to check the latest copy.",
+                          );
+                        }
+                        scrollTo(0, 0);
+                      }
+                    }}
+                  >
+                    End private test
+                  </button>
+                  <h2>Original stock, prices & activity</h2>
+                  {s.items
+                    .filter((i) => i.legacy)
+                    .map((i) => (
+                      <details key={i.id}>
+                        <summary>{i.name} · original records</summary>
+                        <pre>{JSON.stringify(i.legacy, null, 2)}</pre>
+                      </details>
+                    ))}
+                </>
+              )}
               <h2>Receipts & prices</h2>
               {s.purchases.map((p) => (
                 <details key={p.id}>
@@ -1184,8 +1230,10 @@ export function PurchaseForm({
   s,
   save,
   scanPhoto,
+  privateMode,
   onPrep,
 }: Props & {
+  privateMode?: boolean;
   onPrep?: () => void;
   scanPhoto?: (file: File, s: State) => Promise<Purchase>;
 }) {
@@ -1193,7 +1241,7 @@ export function PurchaseForm({
     [error, warn] = useState("");
   return (
     <>
-      {!scanPhoto && (
+      {!privateMode && !scanPhoto && (
         <button onClick={() => set(market)}>Try carrots, loin & Wagyu</button>
       )}
       {scanPhoto ? (
@@ -1214,7 +1262,7 @@ export function PurchaseForm({
             }}
           />
         </label>
-      ) : (
+      ) : privateMode ? null : (
         <button
           onClick={() => {
             set({ ...sampleReceipt, original: sampleReceipt });
@@ -1241,31 +1289,35 @@ export function PurchaseForm({
           <textarea
             aria-label="Assistant JSON"
             name="json"
-            defaultValue={JSON.stringify(
-              scanPhoto
-                ? {
-                    id: "demo-import",
-                    store: "Demo",
-                    date: today(),
-                    lines: [
-                      {
-                        name: "Instant noodles",
-                        purchased: 1,
-                        purchaseUnit: "bag",
-                        inventoryQuantity: 4,
-                        inventoryUnit: "pack",
-                        packsPerBag: 4,
-                      },
-                    ],
-                  }
-                : {
-                    ...sampleReceipt,
-                    id: "assistant-example",
-                    receiptRef: "A-02",
-                  },
-              null,
-              2,
-            )}
+            defaultValue={
+              privateMode
+                ? ""
+                : JSON.stringify(
+                    scanPhoto
+                      ? {
+                          id: "demo-import",
+                          store: "Demo",
+                          date: today(),
+                          lines: [
+                            {
+                              name: "Instant noodles",
+                              purchased: 1,
+                              purchaseUnit: "bag",
+                              inventoryQuantity: 4,
+                              inventoryUnit: "pack",
+                              packsPerBag: 4,
+                            },
+                          ],
+                        }
+                      : {
+                          ...sampleReceipt,
+                          id: "assistant-example",
+                          receiptRef: "A-02",
+                        },
+                    null,
+                    2,
+                  )
+            }
           />
           <button>Review import</button>
         </form>

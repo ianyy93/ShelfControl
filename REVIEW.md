@@ -71,3 +71,44 @@ Run checks/outputs.mjs against the same standalone URL as checks/consume.mjs to 
 Run `node checks/layout.mjs http://127.0.0.1:4193/ShelfControl.html` against the local standalone build. Use CHROMIUM_PATH for system Chromium or ENGINE=webkit with Playwright WebKit installed. The check covers 320, 375, 390, 430 and 768 CSS pixels, aligned controls, horizontal overflow, scrolling between expanded items, collapsing, and stacked History headings.
 
 Shopping uses a dedicated row for the date and item selector below 375px. Wider phones keep the date and counts together with the plan action below. Item headers taller than 88px scroll away. At viewport heights of 510px or less only the page heading sticks. Physical iOS keyboard, date picker and installed safe areas require device testing.
+
+## Device-local private inventory test
+
+The offline HTML has a file picker and paste box under **History → Test a private inventory copy**. Hosted and Firebase emulator entry points do not offer it. Use only an owner-controlled browser profile and trusted, stable origin. The offline HTML has no network API. Input stays local. Review is in memory until confirmation. Choose **Discard file** to clear the review.
+
+**Download original import file** saves the validated source text locally as ShelfControl-inventory.json before import. It contains all original rows and fields, including unselected items. It is not redacted, encrypted or a backup of subsequent edits. Check the source before pasting. Keep it private. Do not attach it to the Site or share it through a public URL.
+
+Confirmed stock has fresh random IDs and its own IndexedDB database (shelf-private-stock, schema 1). It never enters the sample database or sync channel. Edits survive reload and ordinary app updates on the same storage origin and partition. A conflicting tab must reload. Unsupported schemas fail closed. Switching devices, file paths, origins or site storage partitions, clearing data, storage eviction or private browsing can lose access. Anyone with access to the same browser profile and origin could see the records. Use **History → End private test → Return to sample** to delete the local copy and test edits only. No live data or source file is changed. Keep the original separately for re-import.
+
+### Obtain one household's stock
+
+The v1 UI in this repository has no stock export. For a few items, copy the displayed fields from an already open, authorized household view into a local UTF-8 JSON file. For raw batch and history fields, an existing authorized project reader can view **Firebase console → Firestore Database → Data → lists → the selected household document → items**. Check the household name before opening the items subcollection. Read just the selected item documents and transcribe their stock fields into the format below. Stay within existing free read quota. Do not use edit, managed export, billing setup, a new account or service key. Do not sign in through a link or script supplied by a preview. For bulk extraction, use a separately reviewed read-only export process with existing access. No production connection is needed by the preview.
+
+Create a plain object with format and items as shown here. This synthetic example represents two bags, each containing 500 g.
+
+```json
+{
+  "format": "shelfcontrol-legacy-inventory",
+  "version": 1,
+  "items": [{
+    "name": "Example peas",
+    "category": "vegetables",
+    "inventoryQuantity": 2,
+    "inventoryEntries": [{
+      "quantity": 2, "amount": 500, "unit": "g", "location": "Freezer",
+      "label": "Example bag", "dateBought": "2026-01-02", "expiryDate": "2027-01-02"
+    }],
+    "priceHistory": [{"date":"2026-01-02","store":"Example shop","quantity":2,"unitStr":"bag","price":5}],
+    "activityHistory": [{"date":"2026-01-02","type":"added","quantity":2,"unit":"bag"}]
+  }]
+}
+```
+
+Paste this object into **Paste inventory JSON → Review pasted JSON** or choose the file. The earlier shelfcontrol-stock-v1 envelope is also accepted. ISO createdAt and updatedAt strings are retained. Use numbers for quantities and prices, calendar dates in YYYY-MM-DD form and v1 field names from src/types.ts. Keep the original count and omit unknown amounts. Do not divide by a guessed package size. Include only inventory data you may copy. Remove identifiers, notes, credentials and personal text even inside names, labels, locations, tags or store fields. Never upload this JSON to Library, the Site builder, Git, chat or a converter. Use a trusted private browser and the standalone offline file if the embedded view restricts file selection.
+
+### Reconcile before confirming
+
+- Limit one household per file, 5 MB and 1,000 items. An offline file cannot prove ownership or detect mixed origins without source metadata. Inconsistent list IDs and duplicate source IDs are rejected when present. IDs are discarded.
+- Select the intended items explicitly. Review original stock fields, batches, locations, dates, price and activity counts and warnings. Compare the selected totals against the household view. Choose **Review selection → Start private test** only when satisfied. Check for **PRIVATE COPY · Local**.
+- The existing legacy mapper is used with conservative checks for inconsistent totals, invalid expiry, unknown contents and units. Ambiguous categories need review. Unprocessed counts remain historical only. Prices and activities are preserved as original stock records under History. No simulated purchase is invented. Account data, free-form notes, shopping quantities, household plans and replenishment preferences are excluded.
+- Run checks/private.mjs directly and with EMBED=1 (iframe allowing scripts, same-origin storage, forms and downloads) against the served offline HTML with Playwright Chromium and WebKit using synthetic data only. Never run browser tests or collect screenshots, traces or diagnostics with a private file.
