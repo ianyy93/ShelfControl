@@ -1,7 +1,8 @@
 import type { State, Item, Category, Batch, Purchase } from "./domain";
+import { householdDate, today } from "./domain";
 const next = new Date();
-next.setDate(next.getDate() + 7);
-const date = next.toLocaleDateString("en-CA");
+next.setUTCDate(next.getUTCDate() + 7);
+const date = householdDate(next);
 const b = (
   id: string,
   quantity: number,
@@ -139,7 +140,7 @@ export const sample: State = {
 export const sampleReceipt: Purchase = {
   id: "demo-receipt-1",
   store: "Sample grocery store",
-  date: new Date().toLocaleDateString("en-CA"),
+  date: today(),
   receiptRef: "DEMO-001",
   source: "gemini",
   lines: [

@@ -4,6 +4,7 @@ export function settings(env: NodeJS.ProcessEnv) {
     SC_PROJECT: project,
     SC_ORIGIN: origin,
     SC_WEB_KEY: webKey,
+    SC_LOOKUP_KEY: lookupKey,
     SC_USERS: users,
     SC_MODEL: model,
     SC_GEMINI_KEY: gemini,
@@ -27,6 +28,7 @@ export function settings(env: NodeJS.ProcessEnv) {
       new URL(origin).origin === origin,
   );
   assert(webKey && /^AIza[\w-]{35}$/.test(webKey));
+  if (lookupKey !== undefined) assert(/^AIza[\w-]{35}$/.test(lookupKey));
   assert(users && /^[\w-]{6,128}(,[\w-]{6,128}){0,19}$/.test(users));
   if (gemini || model)
     assert(
@@ -35,6 +37,14 @@ export function settings(env: NodeJS.ProcessEnv) {
         model &&
         /^gemini-[a-z0-9.-]+$/.test(model),
     );
-  return { project, origin, webKey, users: users.split(","), model, gemini };
+  return {
+    project,
+    origin,
+    webKey,
+    lookupKey: lookupKey ?? webKey,
+    users: users.split(","),
+    model,
+    gemini,
+  };
 }
 export type Settings = ReturnType<typeof settings>;

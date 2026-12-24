@@ -13,7 +13,12 @@ function ref(path) {
   };
 }
 export function database(db) {
-  const sql = (q, ...args) => db.prepare(q).bind(...args);
+  // One adapter per invocation. Count each prepared batch entry too.
+  let prepared = 0;
+  const sql = (q, ...args) => {
+    if (++prepared > 48) throw new Error("D1_query budget exhausted");
+    return db.prepare(q).bind(...args);
+  };
   return {
     doc: ref,
     collection: (name) => ({

@@ -1,11 +1,41 @@
 import { doc, onSnapshot, type Firestore } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
 import type { Edit, State } from "./domain";
+export type RepoError = Error & {
+  status?: number;
+  authError?: boolean;
+  ambiguous?: boolean;
+  stage?: "read" | "commit";
+};
 export type Repository = {
   label: string;
-  subscribe: (ok: (s: State) => void, fail: (e: Error) => void) => () => void;
+  subscribe: (
+    ok: (s: State) => void,
+    fail: (e: RepoError) => void,
+    onSync?: (e: RepoError | null) => void,
+  ) => () => void;
   commit: (key: string, edit: Edit) => Promise<State>;
+  retry?: (key: string) => Promise<State>;
+  refresh?: () => Promise<State>;
+  clearPending?: (key?: string) => void;
 };
+function repoError(
+  message: string,
+  meta: Omit<RepoError, "name" | "message"> = {},
+): RepoError {
+  return Object.assign(new Error(message), meta);
+}
+export function isAuthError(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false;
+  const err = e as RepoError & { code?: string };
+  return (
+    err.authError === true ||
+    err.status === 401 ||
+    err.status === 403 ||
+    err.code === "permission-denied" ||
+    err.code === "unauthenticated"
+  );
+}
 export async function request(
   db: Firestore,
   list: string,
@@ -13,30 +43,96 @@ export async function request(
   base = "",
 ) {
   const user = getAuth(db.app).currentUser;
-  if (!user) throw Error("Please sign in");
-  const r = await fetch(base + "/api/household", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + (await user.getIdToken()),
-      "X-Household": list,
-    },
-    body: JSON.stringify(body),
-  });
-  if (!r.ok)
-    throw Object.assign(
-      Error(
-        r.status === 403
-          ? "Access denied"
-          : r.status === 409
-            ? "Stock changed. Review again."
-            : [429, 503].includes(r.status)
-              ? "Service limit reached. Check History before retrying later."
-              : "Check the entry or connection.",
-      ),
-      { status: r.status },
+  if (!user)
+    throw repoError("Please sign in", {
+      status: 401,
+      authError: true,
+      ambiguous: false,
+    });
+  let token: string;
+  try {
+    token = await user.getIdToken();
+  } catch (e) {
+    if ((e as { code?: string }).code === "auth/network-request-failed")
+      throw repoError("Connection interrupted before submitting.", {
+        ambiguous: false,
+      });
+    throw repoError("Sign in again", { authError: true, status: 401 });
+  }
+  if (getAuth(db.app).currentUser?.uid !== user.uid)
+    throw repoError("Session changed", { authError: true, status: 401 });
+  let r: Response;
+  try {
+    r = await fetch(base + "/api/household", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + token,
+        "X-Household": list,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {
+    throw repoError(
+      "Connection interrupted. Outcome may be uncertain — check History or retry the same action.",
+      { ambiguous: true },
     );
-  return r.json();
+  }
+  if (!r.ok) {
+    if (r.status === 401 || r.status === 403)
+      throw repoError("Access denied", {
+        status: r.status,
+        authError: true,
+        ambiguous: false,
+      });
+    if (r.status === 409)
+      throw repoError("Stock changed. Review again.", {
+        status: r.status,
+        ambiguous: false,
+      });
+    if (r.status === 429)
+      throw repoError("Service limit reached. Wait a moment before retrying.", {
+        status: r.status,
+        ambiguous: false,
+      });
+    if (r.status >= 500)
+      throw repoError(
+        "Service limit or error. Check History before retrying the same action.",
+        {
+          status: r.status,
+          ambiguous: true,
+        },
+      );
+    throw repoError("Check the entry or connection.", {
+      status: r.status,
+      ambiguous: false,
+    });
+  }
+  try {
+    const result = await r.json();
+    const action = (body as { action?: string }).action;
+    if (
+      action === "lists"
+        ? !Array.isArray(result)
+        : !result || typeof result !== "object"
+    )
+      throw Error();
+    if (
+      (action === "commit" || action === "read") &&
+      !(action === "read" && result.unchanged === true) &&
+      (!Number.isSafeInteger(result.revision) ||
+        !Array.isArray(result.items) ||
+        !Array.isArray(result.history) ||
+        !Array.isArray(result.purchases))
+    )
+      throw Error();
+    return result;
+  } catch {
+    throw repoError("Incomplete response. Check History before retrying.", {
+      ambiguous: true,
+    });
+  }
 }
 function command(s: State, next: State) {
   if (next.purchases.length > s.purchases.length)
@@ -112,6 +208,10 @@ function command(s: State, next: State) {
     },
   };
 }
+type StoredCommit = {
+  body: { action: "commit"; revision: number; key: string; command: unknown };
+  ambiguous: boolean;
+};
 export function household(
   db: Firestore,
   list: string,
@@ -120,37 +220,128 @@ export function household(
   base = "",
   polling = false,
 ): Repository {
+  const recent = new Map<string, StoredCommit>();
   const call = (body: unknown) => {
-    if (getAuth(db.app).currentUser?.uid !== uid)
-      throw Error("Session changed");
+    if (getAuth(db.app).currentUser?.uid !== uid) {
+      recent.clear();
+      throw repoError("Session changed", {
+        status: 401,
+        authError: true,
+        ambiguous: false,
+      });
+    }
     return request(db, list, body, base);
   };
   const read = (): Promise<State> => call({ action: "read" });
-  const recent = new Map<string, unknown>();
+  const evictIfNeeded = () => {
+    if (recent.size < 64) return;
+    for (const [k, v] of recent) {
+      if (!v.ambiguous) {
+        recent.delete(k);
+        return;
+      }
+    }
+  };
+  const replay = async (key: string): Promise<State> => {
+    const entry = recent.get(key);
+    if (!entry)
+      throw repoError("No pending command found for that operation key.", {
+        ambiguous: false,
+      });
+    try {
+      const res = await call(entry.body);
+      entry.ambiguous = false;
+      return res;
+    } catch (e) {
+      if (isAuthError(e)) {
+        recent.clear();
+        throw e;
+      }
+      const err = e as RepoError;
+      if (entry.ambiguous && err.status !== 409) err.ambiguous = true;
+      if (err.ambiguous || err.status === 429) {
+        throw Object.assign(err, { stage: "commit" as const });
+      }
+      recent.delete(key);
+      throw Object.assign(err, { stage: "commit" as const });
+    }
+  };
   return {
     label,
-    subscribe(ok, fail) {
+    refresh: () => read(),
+    clearPending(key?: string) {
+      if (key) recent.delete(key);
+      else recent.clear();
+    },
+    retry: replay,
+    subscribe(ok, fail, onSync) {
       let active = true;
+      const reportTransient = (e: RepoError) => {
+        if (onSync) onSync(e);
+        else fail(e);
+      };
       if (polling) {
-        let timer: ReturnType<typeof setTimeout>;
+        let timer: ReturnType<typeof setTimeout> | undefined;
         let since: number | undefined;
+        let inFlight = false;
+        let failures = 0;
+        const hidden = () => typeof document !== "undefined" && document.hidden;
+        const schedule = () => {
+          if (!active || hidden()) return;
+          clearTimeout(timer);
+          const delay =
+            failures === 0 ? 60000 : Math.min(60000 * 2 ** failures, 300000);
+          timer = setTimeout(() => void refresh(), delay);
+        };
         async function refresh() {
+          if (!active || inFlight || hidden()) return;
+          inFlight = true;
+          clearTimeout(timer);
           try {
             const s = await call({ action: "read", since });
-            if (active && !s.unchanged) {
+            if (!active) return;
+            failures = 0;
+            onSync?.(null);
+            if (!s.unchanged) {
               since = s.revision;
               ok(s);
             }
+            schedule();
           } catch (e) {
+            if (!active) return;
+            const err = e as RepoError;
             since = undefined;
-            if (active) fail(e as Error);
+            if (isAuthError(err)) {
+              active = false;
+              recent.clear();
+              clearTimeout(timer);
+              fail(err);
+              return;
+            }
+            failures = Math.min(failures + 1, 3);
+            reportTransient(err);
+            schedule();
+          } finally {
+            inFlight = false;
           }
-          if (active) timer = setTimeout(refresh, 60000);
         }
+        const onVisible = () => {
+          if (hidden()) clearTimeout(timer);
+          else void refresh();
+        };
+        const onOnline = () => void refresh();
+        if (typeof document !== "undefined")
+          document.addEventListener("visibilitychange", onVisible);
+        if (typeof window !== "undefined")
+          window.addEventListener("online", onOnline);
         void refresh();
         return () => {
           active = false;
           clearTimeout(timer);
+          if (typeof document !== "undefined")
+            document.removeEventListener("visibilitychange", onVisible);
+          if (typeof window !== "undefined")
+            window.removeEventListener("online", onOnline);
         };
       }
       const stop = onSnapshot(
@@ -159,10 +350,33 @@ export function household(
         (snap) => {
           if (!snap.metadata.fromCache)
             read()
-              .then((s) => active && ok(s))
-              .catch((e) => active && fail(e));
+              .then((s) => {
+                if (!active) return;
+                onSync?.(null);
+                ok(s);
+              })
+              .catch((e) => {
+                if (!active) return;
+                if (isAuthError(e)) {
+                  active = false;
+                  recent.clear();
+                  fail(e as RepoError);
+                } else reportTransient(e as RepoError);
+              });
         },
-        fail,
+        (e) => {
+          if (!active) return;
+          if (isAuthError(e)) {
+            active = false;
+            recent.clear();
+            fail(
+              Object.assign(new Error("Access denied"), {
+                status: 403,
+                authError: true,
+              }),
+            );
+          } else reportTransient(e as RepoError);
+        },
       );
       return () => {
         active = false;
@@ -170,23 +384,76 @@ export function household(
       };
     },
     async commit(key, edit) {
-      if (recent.has(key)) return call(recent.get(key));
+      if (recent.has(key)) return replay(key);
+      let firstCmdJson = "";
       for (let attempt = 0; ; attempt++) {
-        const state = await read(),
-          cmd = command(state, edit(structuredClone(state)));
+        let state: State;
+        try {
+          state = await read();
+        } catch (e) {
+          if (isAuthError(e)) {
+            recent.clear();
+            throw e;
+          }
+          throw Object.assign(e as RepoError, {
+            stage: "read" as const,
+            ambiguous: false,
+          });
+        }
+        const cmd = command(state, edit(structuredClone(state)));
+        // Only a definite revision conflict permits rebasing. Compare list
+        // increments by delta, and batch edits against the selected batch.
+        const previous = state.items.find((i) => i.id === cmd.item);
+        const cmdJson = JSON.stringify(
+          cmd.kind === "settings" && previous && cmd.fields
+            ? {
+                ...cmd,
+                fields: {
+                  ...cmd.fields,
+                  shopping: cmd.fields.shopping - previous.shopping,
+                },
+              }
+            : cmd.kind === "batch"
+              ? {
+                  cmd,
+                  original: previous?.batches.find((b) => b.id === cmd.batch),
+                }
+              : cmd,
+        );
+        if (attempt === 0) firstCmdJson = cmdJson;
+        else if (cmdJson !== firstCmdJson)
+          throw repoError("Stock changed. Review again.", {
+            status: 409,
+            ambiguous: false,
+            stage: "commit",
+          });
         const body = {
-          action: "commit",
+          action: "commit" as const,
           revision: state.revision,
           key,
           command: cmd,
         };
-        recent.set(key, body);
-        if (recent.size > 64) recent.delete(recent.keys().next().value!);
+        evictIfNeeded();
+        recent.set(key, { body: structuredClone(body), ambiguous: false });
         try {
           return await call(body);
-        } catch (e: any) {
-          if (e.status !== 409 || attempt >= 3 || cmd.kind === "process")
-            throw e;
+        } catch (e) {
+          const err = e as RepoError;
+          if (isAuthError(err)) {
+            recent.clear();
+            throw err;
+          }
+          if (err.ambiguous) {
+            const stored = recent.get(key);
+            if (stored) stored.ambiguous = true;
+            throw Object.assign(err, { stage: "commit" as const });
+          }
+          if (err.status === 429) {
+            throw Object.assign(err, { stage: "commit" as const });
+          }
+          recent.delete(key);
+          if (err.status !== 409 || attempt >= 3 || cmd.kind === "process")
+            throw Object.assign(err, { stage: "commit" as const });
         }
       }
     },

@@ -8,7 +8,14 @@ const keys = createRemoteJWKSet(
   ),
   { cacheMaxAge: 300000, timeoutDuration: 5000 },
 );
-export async function authenticate(token, cfg) {
+export const securityHeaders = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY",
+  "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+};
+class LookupUnavailable extends Error {}
+export async function authenticate(token, cfg, fetchImpl = fetch) {
   const { payload: p } = await jwtVerify(token, keys, {
     algorithms: ["RS256"],
     audience: cfg.project,
@@ -27,9 +34,10 @@ export async function authenticate(token, cfg) {
     p.firebase.tenant
   )
     throw new Forbidden();
-  const res = await fetch(
+  const lookupKey = cfg.lookupKey ?? cfg.webKey;
+  const res = await fetchImpl(
     "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" +
-      cfg.webKey,
+      lookupKey,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -37,15 +45,25 @@ export async function authenticate(token, cfg) {
       signal: AbortSignal.timeout(5000),
       redirect: "error",
     },
-  );
+  ).catch(() => {
+    throw new LookupUnavailable();
+  });
+  if (res.status === 429 || res.status >= 500) throw new LookupUnavailable();
   if (!res.ok) throw new Forbidden();
-  const user = (await res.json()).users?.[0];
+  const data = await res.json();
+  if (!Array.isArray(data?.users) || data.users.length !== 1)
+    throw new Forbidden();
+  const user = data.users[0];
+  const validSince =
+    typeof user?.validSince === "string" && /^\d+$/.test(user.validSince)
+      ? Number(user.validSince)
+      : NaN;
   if (
     user?.localId !== p.sub ||
     user.disabled ||
-    !user.emailVerified ||
-    !/^\d+$/.test(user.validSince) ||
-    Number(user.validSince) > p.auth_time
+    user.emailVerified !== true ||
+    !Number.isSafeInteger(validSince) ||
+    validSince > p.auth_time
   )
     throw new Forbidden();
   return p.sub;
@@ -59,17 +77,14 @@ export function gateway(verify) {
       const deny = (status) =>
         new Response(null, {
           status,
-          headers: { "Cache-Control": "no-store" },
+          headers: { ...securityHeaders, "Cache-Control": "no-store" },
         });
       const json = (data) =>
         Response.json(data, {
-          headers: {
-            "Cache-Control": "private,no-store",
-            "X-Content-Type-Options": "nosniff",
-          },
+          headers: { ...securityHeaders, "Cache-Control": "private, no-store" },
         });
       try {
-        const cfg = settings({
+        const settingsEnv = {
           NODE_ENV: "production",
           SC_MODE: "isolated-staging",
           SC_PROJECT: env.SC_PROJECT,
@@ -77,17 +92,35 @@ export function gateway(verify) {
           SC_USERS: env.SC_USERS,
           SC_WEB_KEY: env.SC_WEB_KEY,
           SC_ORIGIN: env.SC_ORIGIN,
-        });
+        };
+        if (env.SC_LOOKUP_KEY !== undefined)
+          settingsEnv.SC_LOOKUP_KEY = env.SC_LOOKUP_KEY;
+        const cfg = settings(settingsEnv);
         const url = new URL(req.url);
-        if (url.origin !== cfg.origin || env.SC_GEMINI_KEY || env.SC_MODEL)
+        if (
+          url.origin !== cfg.origin ||
+          env.SC_GEMINI_KEY ||
+          env.SC_MODEL ||
+          env.GEMINI_API_KEY
+        )
           return deny(403);
-        if (url.pathname === "/config.json")
+        if (url.pathname === "/config.json") {
+          if (req.method !== "GET" && req.method !== "HEAD") return deny(405);
+          if (req.method === "HEAD")
+            return new Response(null, {
+              headers: {
+                ...securityHeaders,
+                "Content-Type": "application/json",
+                "Cache-Control": "private,no-store",
+              },
+            });
           return json({
             projectId: cfg.project,
             authDomain: cfg.project + ".firebaseapp.com",
             apiKey: cfg.webKey,
             scan: false,
           });
+        }
         if (url.pathname !== "/api/household") return deny(404);
         const h = req.headers,
           auth = h.get("Authorization");
@@ -110,11 +143,17 @@ export function gateway(verify) {
           total = 0;
         }
         if (++total > 180) return deny(429);
-        const uid = await verify(auth.slice(7), cfg).catch(() => null);
-        if (!cfg.users.includes(uid)) return deny(403);
+        const uid = await verify(auth.slice(7), cfg).catch((e) => {
+          if (e instanceof LookupUnavailable || e?.code === "ERR_JWKS_TIMEOUT")
+            throw new LookupUnavailable();
+          return null;
+        });
+        if (typeof uid !== "string" || !cfg.users.includes(uid))
+          return deny(403);
         const used = (counts.get(uid) || 0) + 1;
         counts.set(uid, used);
         if (used > 60) return deny(429);
+        if (!req.body) return deny(400);
         const bytes = new Uint8Array(200000);
         let n = 0;
         for await (const part of req.body) {
@@ -123,6 +162,8 @@ export function gateway(verify) {
           n += part.length;
         }
         const body = JSON.parse(new TextDecoder().decode(bytes.subarray(0, n)));
+        if (!body || typeof body.action !== "string" || Array.isArray(body))
+          return deny(400);
         if (body.action === "lists") {
           const rows = await env.DB.prepare(
             "SELECT substr(path,7) id,json_extract(value,'$.name') name FROM docs INDEXED BY households WHERE path GLOB 'lists/*' AND path NOT GLOB 'lists/*/*' AND EXISTS(SELECT 1 FROM json_each(docs.value,'$.members') WHERE value=?) LIMIT 20",
@@ -135,12 +176,15 @@ export function gateway(verify) {
           await handle(database(env.DB), uid, h.get("X-Household") || "", body),
         );
       } catch (e) {
+        if (e instanceof LookupUnavailable) return deny(503);
         return deny(
           e instanceof Forbidden
             ? 403
             : e instanceof Conflict
               ? 409
-              : /D1_|quota/i.test(e.message)
+              : /D1_|quota|no such table|SQLITE_/i.test(
+                    String(e?.message || ""),
+                  )
                 ? 503
                 : 400,
         );

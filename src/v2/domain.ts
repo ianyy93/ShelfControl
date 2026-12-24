@@ -107,7 +107,10 @@ export type State = {
   nextShop: string;
 };
 export const id = () => crypto.randomUUID();
-export const today = () => new Date().toLocaleDateString("en-CA");
+// One shared staging calendar, independent of browser/server locale.
+export const householdDate = (instant: Date) =>
+  instant.toISOString().slice(0, 10);
+export const today = () => householdDate(new Date());
 export const normal = (s: string) => s.trim().toLowerCase();
 const aliases: Record<string, string> = {
   pc: "pcs",

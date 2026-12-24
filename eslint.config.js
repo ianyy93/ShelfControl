@@ -3,7 +3,7 @@ import tseslint from 'typescript-eslint';
 
 export default [
   {
-    ignores: ['dist/**/*']
+    ignores: ['dist/**/*', 'staging/host.cjs']
   },
   ...tseslint.configs.recommended,
   firebaseRulesPlugin.configs['flat/recommended'],

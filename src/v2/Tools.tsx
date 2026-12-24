@@ -15,7 +15,10 @@ import {
   type Edit,
   type Batch,
 } from "./domain";
-type Props = { s: State; save: (edit: Edit, msg?: string) => Promise<boolean> };
+type Props = {
+  s: State;
+  save: (edit: Edit, msg?: string, actionKey?: string) => Promise<boolean>;
+};
 export function Code({
   s,
   save,
@@ -187,7 +190,22 @@ export function Code({
                   onClick={async () =>
                     (await ask(
                       shortcut(item, b)!.text + " from " + b.location + "?",
-                    )) && save(consumeSelected(item, b))
+                    )) &&
+                    save(
+                      consumeSelected(item, b),
+                      "Used " +
+                        shortcut(item, b)!.quantity +
+                        " " +
+                        item.unit +
+                        " · " +
+                        item.name,
+                      "consume:" +
+                        item.id +
+                        ":" +
+                        b.id +
+                        ":" +
+                        shortcut(item, b)!.quantity,
+                    )
                   }
                 >
                   {shortcut(item, b)!.text} · {b.label} {b.location} ·{" "}
@@ -308,6 +326,9 @@ export function Process({ s, save, i, b }: Props & { i: Item; b: Batch }) {
         onSubmit={(e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
+          const inputAmt = Number(f.get("input")),
+            wasteAmt = Number(f.get("waste")),
+            outs = rows.map((r) => ({ ...r, quantity: +r.quantity }));
           save(
             (x) =>
               processStock(
@@ -316,11 +337,23 @@ export function Process({ s, save, i, b }: Props & { i: Item; b: Batch }) {
                 i.id,
                 b.id,
                 target,
-                Number(f.get("input")),
-                Number(f.get("waste")),
-                rows.map((r) => ({ ...r, quantity: +r.quantity })),
+                inputAmt,
+                wasteAmt,
+                outs,
               ),
             "Processed",
+            "process:" +
+              i.id +
+              ":" +
+              b.id +
+              ":" +
+              target +
+              ":" +
+              inputAmt +
+              ":" +
+              wasteAmt +
+              ":" +
+              JSON.stringify(outs),
           );
         }}
       >

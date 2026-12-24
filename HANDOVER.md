@@ -68,3 +68,7 @@ Use exact test/setup commands in FREE.md and STAGING.md; reproduce them first wi
 5. **Cutover approval:** show the owner a tested pilot, precise verified limitations and migration reconciliation. Obtain explicit approval before changing main, deploying live or writing production data. Plan freeze/reopen writes, backup, rollback and reconcile edits after cutover; never run both versions as independent writable sources of truth. Verify health, shared sync and key purchase-to-consume flows after release. Avoid any new expense; if free limits fail, stop and propose a viable alternative.
 
 The next developer should work through reversible blockers independently, provide an implementation plan first for major design changes, and request input only for actual product decisions, credentials, infrastructure or migration approvals. Keep the app working for humans whether an assistant is available or not.
+
+## Gate 1 recovery
+
+Recovered 027fd73ea2aca92c238969b06c666b984a4d925c directly on its verified parent 29c8833868071c1400d6051126612fdabc489691 using cherry-pick without committing. The recovery branch remains unchanged. See [Gate 1 evidence and Gate 2 checklist](GATES.md). Gate 2 has not begun.

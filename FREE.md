@@ -1,3 +1,5 @@
+See [GATES.md](GATES.md) for Gate 1 evidence and required Gate 2 approval and key separation.
+
 # Strict no-cost staging candidate
 
 Only local execution is authorized. No infrastructure has been provisioned. Use Workers Free plus a private D1 Free binding for isolated synthetic inventory and Firebase Spark Google identity only. No desktop host, Admin SDK, private key, OAuth service account, paid fallback, Gemini call or scan API in this target. Manual purchases, barcode and structured draft review remain available.

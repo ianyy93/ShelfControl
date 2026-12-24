@@ -48,6 +48,7 @@ export default function Staging() {
   useEffect(
     () =>
       onAuthStateChanged(auth, (u) => {
+        warn("");
         show("");
         set([]);
         pick("");
@@ -187,6 +188,12 @@ export default function Staging() {
         <Review
           key={uid + selected}
           repo={repo}
+          onAuthError={() => {
+            show("");
+            set([]);
+            pick("");
+            warn("Access denied");
+          }}
           scanner={async (file, s) =>
             scan(file, s, {
               Authorization: "Bearer " + (await auth.currentUser!.getIdToken()),

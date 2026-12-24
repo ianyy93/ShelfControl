@@ -7,6 +7,21 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { assistant, today, type State } from "../src/v2/domain";
 import { execute, key } from "./commands";
+const canonicalJson = (value: unknown): string => {
+  if (Array.isArray(value))
+    return "[" + value.map(canonicalJson).join(",") + "]";
+  if (value && typeof value === "object")
+    return (
+      "{" +
+      Object.entries(value as Record<string, unknown>)
+        .filter(([, v]) => v !== undefined)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([k, v]) => JSON.stringify(k) + ":" + canonicalJson(v))
+        .join(",") +
+      "}"
+    );
+  return JSON.stringify(value);
+};
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 export function chunks(s: State) {
   const buf = Buffer.from(JSON.stringify(s));
@@ -193,9 +208,13 @@ export async function handle(
       // V2 markers lack command digests. Never replay them as new writes.
       if ((await tx.get(list.collection("operations").doc(body.key))).exists)
         throw new Conflict();
-      const digest = hash(JSON.stringify(body.command));
+      const digest = hash(canonicalJson(body.command));
       if (prior.exists) {
-        if (prior.get("uid") !== uid || prior.get("digest") !== digest)
+        if (
+          prior.get("uid") !== uid ||
+          (prior.get("digest") !== digest &&
+            prior.get("digest") !== hash(JSON.stringify(body.command)))
+        )
           throw new Conflict();
         return state;
       }

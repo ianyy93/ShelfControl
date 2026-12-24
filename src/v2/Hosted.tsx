@@ -10,7 +10,7 @@ import {
   onAuthStateChanged,
 } from "firebase/auth";
 import { initializeFirestore } from "firebase/firestore";
-import { household, request } from "./repository";
+import { isAuthError, household, request } from "./repository";
 import Review from "./Review";
 import { scan } from "./integration";
 async function config() {
@@ -45,6 +45,7 @@ export default function Hosted() {
         show("");
         set([]);
         pick("");
+        warn("");
         user(u?.uid || "");
       }),
     [],
@@ -54,11 +55,20 @@ export default function Hosted() {
     let active = true;
     request(db, "", { action: "lists" })
       .then((rows) => {
-        if (active) set(rows);
-      })
-      .catch(() => {
         if (active) {
+          set(rows);
+          warn("");
+        }
+      })
+      .catch((e) => {
+        if (active) {
+          if (!isAuthError(e)) {
+            warn("Household refresh unavailable");
+            return;
+          }
+          show("");
           set([]);
+          pick("");
           warn("Access denied");
         }
       });
@@ -81,6 +91,12 @@ export default function Hosted() {
         : undefined,
     [uid, list],
   );
+  const clearOnAuthError = () => {
+    show("");
+    set([]);
+    pick("");
+    warn("Access denied");
+  };
   return (
     <>
       <section>
@@ -140,7 +156,11 @@ export default function Hosted() {
                   show(result.token || result.house || "Updated");
                   update((n) => n + 1);
                   warn("");
-                } catch {
+                } catch (e) {
+                  if (isAuthError(e)) {
+                    clearOnAuthError();
+                    return;
+                  }
                   show("");
                   warn(
                     "Access change declined. Check the household, invitation and role.",
@@ -178,12 +198,22 @@ export default function Hosted() {
             <output>{ticket}</output>
           </details>
         )}
-        {error}
+        {error && (
+          <p role="alert">
+            {error}{" "}
+            {uid && (
+              <button onClick={() => update((n) => n + 1)}>
+                Refresh households
+              </button>
+            )}
+          </p>
+        )}
       </section>
       {repo && (
         <Review
           key={uid + selected}
           repo={repo}
+          onAuthError={clearOnAuthError}
           scanner={async (file, s) => {
             if (!cfg.scan)
               throw Error("Receipt scanning is disabled for staging");
