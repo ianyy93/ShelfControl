@@ -15,7 +15,10 @@ export const categories = [
 ] as const;
 export type Category = (typeof categories)[number];
 export type Policy = "weekly" | "reserve" | "manual";
+// Printed contents of one retail unit. Never a yield or a stock conversion.
+export type Retail = { brand?: string; size?: number; unit?: string };
 export type Product = {
+  retail?: Retail;
   code: string;
   variant: string;
   itemId: string;
@@ -23,6 +26,7 @@ export type Product = {
   aliases: { store: string; text: string }[];
 };
 export type Batch = {
+  retail?: Retail;
   prepared?: boolean;
   lineId?: string;
   pending?: string;
@@ -58,6 +62,7 @@ export type Item = {
   legacy?: unknown;
 };
 export type PurchaseLine = {
+  retail?: Retail;
   consume?: Consume;
   prepared?: boolean;
   code?: string;
@@ -177,6 +182,60 @@ export function convert(n: number, from: string, to: string): number | null {
   const f = factors[a],
     t = factors[b];
   return f && t && f[0] === t[0] ? (n * f[1]) / t[1] : null;
+}
+// Read v1 contents without reinterpreting an existing v2 quantity or running migration.
+export function batchRetail(b: Batch): Retail | undefined {
+  if (b.retail !== undefined) return b.retail;
+  const e = b.legacy as
+    | {
+        brand?: unknown;
+        amount?: unknown;
+        unit?: unknown;
+        packageSize?: unknown;
+        packageUnit?: unknown;
+      }
+    | undefined;
+  if (!e || b.prepared) return;
+  const brand = typeof e.brand === "string" ? e.brand.trim() : undefined;
+  const size = e.packageSize ?? e.amount,
+    u = e.packageSize !== undefined ? e.packageUnit : e.unit;
+  if (
+    typeof size === "number" &&
+    Number.isFinite(size) &&
+    size > 0 &&
+    typeof u === "string" &&
+    knownUnit(u)
+  )
+    return { brand, size, unit: unit(u) };
+  if (brand) return { brand };
+}
+export function checkRetail(v?: Retail) {
+  if (v === undefined) return;
+  assert(
+    v &&
+      typeof v === "object" &&
+      !Array.isArray(v) &&
+      Object.keys(v).every((k) => ["brand", "size", "unit"].includes(k)) &&
+      (v.brand === undefined ||
+        (typeof v.brand === "string" && v.brand.length <= 100)) &&
+      ((v.size === undefined && v.unit === undefined) ||
+        (positive(v.size!) &&
+          v.size! <= 1e8 &&
+          typeof v.unit === "string" &&
+          knownUnit(v.unit))),
+    "Enter a positive retail size and its unit, or leave both blank.",
+  );
+}
+export function retailSize(v?: Retail) {
+  if (!v?.size || !v.unit) return "";
+  for (const u of ["g", "ml"]) {
+    const n = convert(v.size, v.unit, u);
+    if (n !== null) return n + " " + u;
+  }
+  return v.size + " " + unit(v.unit);
+}
+export function retailKey(v?: Retail) {
+  return JSON.stringify([normal(v?.brand || ""), retailSize(v)]);
 }
 export function categoryFromLegacy(c: string): Category {
   const m: Record<string, Category> = {
@@ -381,6 +440,7 @@ export function validatePurchase(p: Purchase, s: State) {
         field === undefined || typeof field === "string",
         "Check product and price details",
       );
+    checkRetail(l.retail);
     validateAction(l.consume, l.inventoryUnit);
     assert(
       l.prepared === undefined || typeof l.prepared === "boolean",
@@ -475,6 +535,7 @@ export function recordPurchase(s: State, p: Purchase): State {
       "Incompatible inventory unit.",
     );
     const code = l.code ? barcode(l.code) : undefined;
+    let retail = l.retail;
     if (code) {
       const list = (out.products ??= []);
       let product = list.find((x) => x.code === code);
@@ -495,6 +556,27 @@ export function recordPurchase(s: State, p: Purchase): State {
           (!product.size || !l.packsPerBag || product.size === l.packsPerBag),
         "Check variant or package size",
       );
+      if (product.retail && retail) {
+        assert(
+          !retailSize(product.retail) ||
+            !retailSize(retail) ||
+            retailSize(product.retail) === retailSize(retail),
+          "Check barcode size",
+        );
+        assert(
+          !product.retail.brand ||
+            !retail.brand ||
+            normal(product.retail.brand) === normal(retail.brand),
+          "Check barcode brand",
+        );
+      }
+      if (retail || product.retail) {
+        retail = {
+          ...(retail?.size ? retail : product.retail),
+          brand: retail?.brand || product.retail?.brand,
+        };
+        product.retail = retail;
+      }
       product.size ??= l.packsPerBag;
       if (l.alias?.trim()) {
         const store = normal(p.store),
@@ -511,6 +593,7 @@ export function recordPurchase(s: State, p: Purchase): State {
       }
     }
     item.batches.push({
+      retail,
       code,
       prepared: !l.pending && l.prepared === true,
       lineId: l.id,
@@ -545,7 +628,14 @@ export function recordPurchase(s: State, p: Purchase): State {
       if (!item.shopping) delete item.requestedCode;
     }
   }
-  out.purchases.push(structuredClone(p));
+  const recorded = structuredClone(p);
+  for (const l of recorded.lines) {
+    if (l.code) {
+      const sku = out.products?.find((x) => x.code === barcode(l.code!));
+      if (sku?.retail) l.retail = structuredClone(sku.retail);
+    }
+  }
+  out.purchases.push(recorded);
   out.history.push({
     id: p.id,
     date: p.date,
@@ -624,6 +714,8 @@ export function changeBatch(
       "Split an amount smaller than the batch.",
     );
     const old = b.quantity;
+    const sourceRetail = batchRetail(b);
+    if (sourceRetail) b.retail = sourceRetail;
     b.prepared = !b.pending;
     const newBatch = {
       ...b,
@@ -818,7 +910,12 @@ export function assistant(raw: string, s: State): Purchase {
       return {
         ...l,
         ...(sku
-          ? { name: item!.name, code: sku.code, variant: sku.variant }
+          ? {
+              name: item!.name,
+              code: sku.code,
+              variant: sku.variant,
+              retail: l.retail ?? sku.retail,
+            }
           : {}),
         id: l.id || id(),
         itemId: l.itemId || item?.id || id(),
@@ -1034,6 +1131,7 @@ export function processStock(
       pending: undefined,
       mealEstimate: undefined,
       code: i === t ? b.code : undefined,
+      retail: i === t ? batchRetail(b) : undefined,
       cost: b.cost === undefined ? undefined : (b.cost * used) / total,
     }));
   if (used === b.quantity) i.batches = i.batches.filter((x) => x !== b);

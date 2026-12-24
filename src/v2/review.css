@@ -469,3 +469,66 @@ section > h2 {
 .suggestion-settings > label[hidden] {
   display: none;
 }
+.stock-entry:not([open]) > summary > small,
+.stock-entry[open] > summary > .quick-use {
+  display: none;
+}
+/* Keep the disclosure and action in separate columns even on narrow phones. */
+.stock-entry:not([open]) > summary:has(.quick-use) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36%;
+  align-items: center;
+  gap: 8px;
+  padding-block: 3px;
+}
+.stock-entry:not([open]) > summary:has(.quick-use)::-webkit-details-marker {
+  display: none;
+}
+.stock-entry:not([open]) > summary:has(.quick-use) > span::before {
+  content: "▸ ";
+}
+.stock-entry:not([open]) > summary:has(.quick-use) b {
+  float: none;
+  display: block;
+  padding-left: 14px;
+}
+.stock-entry > summary > .quick-use {
+  margin: 0;
+  padding: 5px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.size-group {
+  padding-inline: 7px;
+}
+.size-group > summary > b {
+  margin-left: 6px;
+}
+.size-group > summary {
+  overflow-wrap: anywhere;
+}
+.size-group section {
+  padding: 7px;
+}
+
+.size-group > div > section > .primary {
+  float: right;
+  position: relative;
+  z-index: 1;
+  margin: 2px 0 0 6px;
+}
+.size-group > div > section > details {
+  margin: 2px 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.size-group > div > section > details > summary {
+  padding-block: 10px;
+}
+.size-group > div > section > details[open] > :is(form, details) {
+  clear: both;
+}
+.size-group > div > section {
+  display: flow-root;
+}

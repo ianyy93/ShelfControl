@@ -68,6 +68,57 @@ async function check() {
   const invite = await handle(uid, house, { action: "invite", target: "bob" });
   assert("token" in invite);
   await handle("bob", house, { action: "join", token: invite.token });
+  const retail = { brand: "Fixture", size: 425, unit: "g" };
+  const purchase = {
+    action: "commit",
+    key: randomUUID(),
+    revision: 1,
+    command: {
+      kind: "purchase",
+      receipt: {
+        id: "fixture-variant",
+        store: "Test market",
+        date: "2026-01-05",
+        source: "manual",
+        lines: [
+          {
+            id: "fixture-can",
+            itemId: "beans",
+            name: "Canned beans",
+            category: "Canned & Preserved Foods",
+            purchased: 2,
+            purchaseUnit: "can",
+            inventoryQuantity: 2,
+            inventoryUnit: "can",
+            retail,
+            location: "Shelf",
+            label: "",
+            tags: [],
+            totalPrice: 8.5,
+          },
+        ],
+      },
+    },
+  };
+  const received = await handle(uid, house, purchase);
+  // Compare the API response after the same JSON serialization as the client.
+  assert.deepEqual(
+    await handle(uid, house, purchase),
+    JSON.parse(JSON.stringify(received)),
+  );
+  const shared = await handle("bob", house, { action: "read" });
+  assert("items" in shared);
+  const beans = shared.items.find((i) => i.id === "beans")!;
+  assert.deepEqual(
+    beans.batches.find((b) => b.id === "fixture-can")?.retail,
+    retail,
+  );
+  assert.equal(
+    beans.batches.reduce((n, b) => n + (b.quantity ?? 0), 0),
+    4,
+  );
+  assert.deepEqual(shared.purchases.at(-1)?.lines[0].retail, retail);
+  console.log("PASS variant transaction, replay and second member read");
   await handle("bob", house, { action: "leave" });
   await assert.rejects(handle("bob", house, { action: "read" }), Forbidden);
   console.log("PASS multi-document migration and rollback", n);

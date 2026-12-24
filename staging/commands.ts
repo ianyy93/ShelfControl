@@ -4,6 +4,7 @@ import {
   changeBatch,
   processStock,
   recordPurchase,
+  retailKey,
   editItem,
   validDate,
   validateAction,
@@ -23,6 +24,17 @@ const text = z.string().trim().max(180),
   tags = z.array(text).max(12),
   consume = z.union([positive, z.enum(["manual", "whole"])]),
   category = z.enum(categories);
+const retail = z
+  .object({
+    brand: z.string().trim().max(100).optional(),
+    size: positive.optional(),
+    unit: name.optional(),
+  })
+  .strict()
+  .refine((v) =>
+    v.size === undefined ? v.unit === undefined : !!v.unit && knownUnit(v.unit),
+  )
+  .optional();
 const line = z
   .object({
     id: key,
@@ -41,6 +53,7 @@ const line = z
     prepared: z.boolean().optional(),
     code: text.optional(),
     variant: text.optional(),
+    retail,
     alias: text.optional(),
     pending: z.union([key, z.literal("")]).optional(),
     currency: text.optional(),
@@ -102,6 +115,7 @@ const meta = z
     expires: date.optional(),
     prepared: z.boolean().optional(),
     mealEstimate: amount.optional(),
+    retail,
   })
   .strict();
 const command = z.discriminatedUnion("kind", [
@@ -201,6 +215,11 @@ export function execute(s: State, raw: unknown): State {
       result = editItem(c.item, "Updated batch", (i) => {
         const b = i.batches.find((x) => x.id === c.batch);
         assert(b);
+        if (b.code && c.meta.retail)
+          assert(
+            retailKey(b.retail) === retailKey(c.meta.retail),
+            "Check barcode variant",
+          );
         if (b.parent && b.expires)
           assert(c.meta.expires && c.meta.expires <= b.expires);
         Object.assign(b, { mealEstimate: undefined, ...c.meta });
@@ -222,7 +241,7 @@ export function execute(s: State, raw: unknown): State {
     default: {
       const f = c.fields;
       validateAction(f.consume, f.unit);
-      assert(knownUnit(f.unit),"Review legacy unit");
+      assert(knownUnit(f.unit), "Review legacy unit");
       if (f.requestedCode)
         assert(
           s.products?.some(

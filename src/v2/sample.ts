@@ -115,6 +115,28 @@ export const sample: State = {
       3,
     ),
     item(
+      "tomatoes",
+      "Canned tomatoes",
+      "Canned & Preserved Foods",
+      "can",
+      [
+        {
+          ...b("tin-a", 3, "Main floor pantry"),
+          retail: { brand: "Orchard", size: 425, unit: "g" },
+          expires: householdDate(new Date(next.getTime() + 90 * 86400000)),
+        },
+        {
+          ...b("tin-b", 2, "Basement pantry"),
+          retail: { brand: "Hill Farm", size: 425, unit: "g" },
+        },
+        {
+          ...b("tin-c", 5, "Main floor pantry"),
+          retail: { size: 180, unit: "g" },
+        },
+      ],
+      "manual",
+    ),
+    item(
       "dumplings",
       "Frozen dumplings",
       "Frozen Entrées & Prepared Meals",

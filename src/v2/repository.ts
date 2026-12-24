@@ -176,7 +176,15 @@ function command(s: State, next: State) {
       kind: "details",
       item: item.id,
       batch: b.id,
-      meta: { label, location, expires, tags, prepared, mealEstimate },
+      meta: {
+        label,
+        location,
+        expires,
+        tags,
+        prepared,
+        mealEstimate,
+        retail: b.retail,
+      },
     };
   }
   const {

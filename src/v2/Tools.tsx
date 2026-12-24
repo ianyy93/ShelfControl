@@ -51,6 +51,7 @@ export function Code({
         patch?.({
           code,
           variant: sku.variant,
+          retail: sku.retail,
           itemId: i.id,
           pending: undefined,
           prepared: false,
@@ -64,7 +65,7 @@ export function Code({
             ? { sameAsStock: true, purchased: 1, purchaseUnit: "" }
             : {}),
         });
-      else patch?.({ code, variant: "" });
+      else patch?.({ code, variant: "", retail: undefined });
     } catch (e) {
       select("");
       patch?.({ code: undefined, variant: undefined });
