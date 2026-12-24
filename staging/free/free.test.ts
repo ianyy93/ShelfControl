@@ -240,12 +240,12 @@ const makeState = (revision: number, qty = 5): State => ({
 
 describe("repository error classification, replay safety, and polling", () => {
   const fakeDb = { app: {} } as never;
-  it("uses one staging day at midnight across time zones", () => {
+  it("uses Toronto day across time zones", () => {
     expect(householdDate(new Date("2026-02-01T16:01:00-08:00"))).toBe(
-      "2026-02-02",
+      "2026-02-01",
     );
     expect(householdDate(new Date("2026-02-02T08:01:00+08:00"))).toBe(
-      "2026-02-02",
+      "2026-02-01",
     );
   });
   it("pauses hidden polling and refreshes on visibility and reconnect", async () => {

@@ -76,6 +76,7 @@ try {
   await other.goto("http://localhost:4181/");
   await other.getByText("Enter as bob").click();
   await other.getByLabel("Household", { exact: true }).selectOption("shared");
+  await other.locator(".meal-plan > summary").click();
   await other.getByText("Update plan").waitFor();
   mode = "read503";
   await other.getByText("Update plan").click();
@@ -124,6 +125,7 @@ try {
 
   // Attempting a different action while unresolved must be blocked.
   await click("Shopping");
+  await p.locator(".meal-plan > summary").click();
   await p.locator("button").filter({ hasText: "Update plan" }).click();
   assert.equal(commitBodies.length, beforeBodies + 1);
   // Regardless of shopping UI, commitBodies must NOT grow from another action.
@@ -157,7 +159,7 @@ try {
   await click("Sign out");
   await click("Enter as alice");
   await p.getByLabel("Household", { exact: true }).selectOption("shared");
-  await p.getByText("Update plan").waitFor();
+  await p.locator(".meal-plan > summary").waitFor();
   assert.equal(await p.getByText("Access denied").count(), 0);
   console.log("PASS remote sync draft recovery, 403 clear and fresh login");
 } finally {

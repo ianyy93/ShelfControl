@@ -41,6 +41,7 @@ try {
         }),
         [],
       );
+    await p.locator(".meal-plan > summary").click();
     await p.locator(".hero").waitFor();
     await check();
     for (const selector of [".hero", ".list-add"]) {

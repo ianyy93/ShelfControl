@@ -99,7 +99,7 @@ function prepare(r: Row) {
   const prices = rows(r.priceHistory).map((p) => ({
     ...fields(
       p,
-      ["date", "unitStr", "store"],
+      ["date", "unitStr", "store", "currency"],
       ["price", "quantity", "dealPrice", "dealQuantity"],
     ),
     ...(typeof p.isDiscount === "boolean" ? { isDiscount: p.isDiscount } : {}),

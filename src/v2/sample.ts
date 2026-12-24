@@ -159,6 +159,17 @@ export const sample: State = {
     item("snacks", "Potato chips", "Snacks & Treats", "bag", [], "manual"),
   ],
 };
+// Synthetic price observations for exercising the store view without a new receipt.
+sample.items.find((i) => i.id === "detergent")!.legacy = {
+  priceHistory: [12, 10, 11, 9, 11].map((price, n) => ({
+    price,
+    quantity: 1,
+    unitStr: "bottle",
+    currency: "CAD",
+    store: n % 2 ? "Market" : "Corner shop",
+    date: householdDate(new Date(Date.now() - (5 - n) * 7 * 86400000)),
+  })),
+};
 export const sampleReceipt: Purchase = {
   id: "demo-receipt-1",
   store: "Sample grocery store",

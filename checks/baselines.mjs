@@ -15,9 +15,13 @@ for (const engine of [webkit, chromium]) {
       });
       p.setDefaultTimeout(6500);
       await p.goto(url);
+      await p.locator(".meal-plan > summary").click();
       await p.locator(".hero").waitFor();
       // Compare rendered glyphs, not just control bounding boxes.
       async function check(fields) {
+        await fields[0].evaluate((el) =>
+          el.scrollIntoView({ block: "center" }),
+        );
         const data = await sharp(await p.screenshot())
           .removeAlpha()
           .raw()
@@ -43,15 +47,14 @@ for (const engine of [webkit, chromium]) {
         }
         console.log(engine.name(), width, centers);
         assert(centers.every((c) => Math.abs(c) <= 2.5));
-        assert(Math.abs(centers[0] - centers[1]) <= 2);
+        if (fields.length !== 3) assert(Math.abs(centers[0] - centers[1]) <= 2);
       }
       if (process.env.CAPTURE && width === 375)
         await p.screenshot({ path: "/tmp/" + engine.name() + "-plan.png" });
+      await check(await p.locator(".hero input,.hero button").all());
       await check(
         await p
-          .locator(
-            ".hero input,.hero button,.list-add select,.list-add input,.list-add button",
-          )
+          .locator(".list-add select,.list-add input,.list-add button")
           .all(),
       );
       const offsets = await p.locator("nav button").evaluateAll((buttons) =>

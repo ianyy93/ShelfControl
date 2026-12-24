@@ -1,3 +1,14 @@
+import { Fragment, type ReactNode } from "react";
+import { Prices } from "./PriceCheck";
+import {
+  inventoryRows,
+  sorts,
+  place,
+  bought,
+  type Sort,
+  type Group,
+  type Filter,
+} from "./browse";
 import {
   BatchActions,
   BatchGroups,
@@ -126,9 +137,16 @@ export default function Review({
     onAuthError?.();
   };
 
+  const [buy, choosePurchase] = useState("");
+  const [basket, mark] = useState<string[]>([]);
   const [s, set] = useState<State>(repo ? emptyState : sample),
     [tab, go] = useState(endCopy ? 1 : 0),
     [msg, say] = useState("");
+  useEffect(() => {
+    mark((old) =>
+      old.filter((k) => s.items.some((i) => i.id === k && i.shopping > 0)),
+    );
+  }, [s]);
   useEffect(() => {
     if (!msg || !ready) return;
     const timeout = setTimeout(() => say(""), 4800);
@@ -316,8 +334,8 @@ export default function Review({
           s.items.some(
             (i) => i.legacy && (i.category === "Other" || stock(i).unknown),
           ) && (
-            <section>
-              <h2>Review imported items</h2>
+            <details className="review-legacy">
+              <summary>Review imported items</summary>
               <small>
                 Check the original data. Resolve unknown quantities on each
                 batch only after confirming its unit.
@@ -361,14 +379,29 @@ export default function Review({
                     </form>
                   </details>
                 ))}
-            </section>
+            </details>
           )}
         {tab === 0 ? (
-          <Shopping s={s} save={save} />
+          <Shopping
+            s={s}
+            save={save}
+            basket={basket}
+            toggle={(k) =>
+              mark((old) =>
+                old.includes(k) ? old.filter((v) => v !== k) : [...old, k],
+              )
+            }
+            purchase={(id) => {
+              choosePurchase(id);
+              go(2);
+              scrollTo(0, 0);
+            }}
+          />
         ) : tab === 1 ? (
           <Inventory s={s} save={save} />
         ) : tab === 2 ? (
           <PurchaseForm
+            initialItem={buy}
             privateMode={!!endCopy}
             scanPhoto={scanner}
             s={s}
@@ -515,6 +548,7 @@ export default function Review({
               key={t}
               aria-current={tab === i ? "page" : undefined}
               onClick={() => {
+                choosePurchase("");
                 go(i);
                 say("");
                 scrollTo(0, 0);
@@ -530,7 +564,17 @@ export default function Review({
   );
 }
 type Props = { s: State; save: Save };
-function Shopping({ s, save }: Props) {
+function Shopping({
+  s,
+  save,
+  basket,
+  toggle,
+  purchase,
+}: Props & {
+  basket: string[];
+  toggle: (id: string) => void;
+  purchase: (id: string) => void;
+}) {
   const r = recommendations(s, today());
   const [categoryChoice, setCategory] = useState<Item["category"]>("Other"),
     [reset, resetForm] = useState(0);
@@ -548,70 +592,53 @@ function Shopping({ s, save }: Props) {
     );
   return (
     <>
-      <form
-        className="hero"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const f = new FormData(e.currentTarget);
-          save((x) => ({
-            ...x,
-            revision: x.revision + 1,
-            nextShop: val(f, "date"),
-            plannedMeals: +val(f, "meals"),
-            plannedSoups: +val(f, "soups"),
-          }));
-        }}
-      >
-        <label>
-          Next shop
-          <input name="date" type="date" required defaultValue={s.nextShop} />
-        </label>
-        <label>
-          Meals
-          <input
-            name="meals"
-            type="number"
-            required
-            min="0"
-            defaultValue={s.plannedMeals}
-          />
-        </label>
-        <label>
-          Soups
-          <input
-            name="soups"
-            type="number"
-            required
-            min="0"
-            defaultValue={s.plannedSoups}
-          />
-        </label>
-        <button>Update plan</button>
-      </form>
       <div className="group">
         <h2>My list</h2>
+        {s.items.some((i) => i.shopping > 0) ? (
+          <small>
+            Tick items in your cart. Record a purchase to update stock.
+          </small>
+        ) : (
+          <small>No items on the list yet.</small>
+        )}
         {s.items
           .filter((i) => i.shopping > 0)
           .map((i) => (
-            <details open key={i.id}>
-              <summary>
-                {i.name}{" "}
-                {s.products?.find((x) => x.code === i.requestedCode)?.variant} ·{" "}
-                {fmt(i.shopping)} {i.shoppingUnit || i.unit}
-              </summary>
-              <button
-                onClick={() =>
-                  save(
-                    editItem(i.id, "Removed from list", (x) => {
-                      x.shopping = 0;
-                      delete x.requestedCode;
-                    }),
-                  )
-                }
-              >
-                Remove
-              </button>
-            </details>
+            <div className="list-row" key={i.id}>
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label={"In cart: " + i.name}
+                  checked={basket.includes(i.id)}
+                  onChange={() => toggle(i.id)}
+                />
+              </label>
+              <details>
+                <summary>
+                  {i.name}{" "}
+                  {s.products?.find((x) => x.code === i.requestedCode)?.variant}{" "}
+                  · {fmt(i.shopping)} {i.shoppingUnit || i.unit}
+                  <small>
+                    {basket.includes(i.id) ? "In cart · " : ""}
+                    {available(i)}
+                  </small>
+                </summary>
+                <Prices s={s} item={i} />
+                <button onClick={() => purchase(i.id)}>Record item</button>
+                <button
+                  onClick={() =>
+                    save(
+                      editItem(i.id, "Removed from list", (x) => {
+                        x.shopping = 0;
+                        delete x.requestedCode;
+                      }),
+                    )
+                  }
+                >
+                  Remove
+                </button>
+              </details>
+            </div>
           ))}
         {item && (
           <form
@@ -648,6 +675,12 @@ function Shopping({ s, save }: Props) {
             </label>
             <button>Add</button>
           </form>
+        )}
+        {item && (
+          <div className="stock-peek">
+            <small>{available(item)}</small>
+            <Prices s={s} item={item} />
+          </div>
         )}
         <details>
           <summary>Add a new item to my list</summary>
@@ -735,6 +768,51 @@ function Shopping({ s, save }: Props) {
           </form>
         </details>
       </div>
+      <details className="meal-plan">
+        <summary>
+          Meal plan · {s.plannedMeals} meals · {s.nextShop}
+        </summary>
+        <form
+          className="hero"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const f = new FormData(e.currentTarget);
+            save((x) => ({
+              ...x,
+              revision: x.revision + 1,
+              nextShop: val(f, "date"),
+              plannedMeals: +val(f, "meals"),
+              plannedSoups: +val(f, "soups"),
+            }));
+          }}
+        >
+          <label>
+            Next shop
+            <input name="date" type="date" required defaultValue={s.nextShop} />
+          </label>
+          <label>
+            Meals
+            <input
+              name="meals"
+              type="number"
+              required
+              min="0"
+              defaultValue={s.plannedMeals}
+            />
+          </label>
+          <label>
+            Soups
+            <input
+              name="soups"
+              type="number"
+              required
+              min="0"
+              defaultValue={s.plannedSoups}
+            />
+          </label>
+          <button>Update plan</button>
+        </form>
+      </details>
       <div className="group">
         <h2>Suggestions</h2>
         {r.weekly.map((w) => (
@@ -902,20 +980,215 @@ function SuggestionSettings({
   );
 }
 
+function available(i: Item) {
+  const n = stock(i, today());
+  return (
+    "On hand · " +
+    (n.unknown && !n.quantity
+      ? "Unknown"
+      : fmt(n.quantity) +
+        " " +
+        displayUnit(n.quantity, i.unit) +
+        (n.unknown ? " + unknown" : ""))
+  );
+}
+function pref(key: string) {
+  try {
+    return localStorage.getItem("shelf.view." + key) || "";
+  } catch {
+    return "";
+  }
+}
+function remember(key: string, v: string) {
+  try {
+    localStorage.setItem("shelf.view." + key, v);
+  } catch {
+    /* Optional device preference */
+  }
+}
+function StockEntry({ children }: { children: ReactNode[] }) {
+  const [loaded, load] = useState(false);
+  return (
+    <details
+      className="stock-entry"
+      onClickCapture={() => load(true)}
+      onToggle={(e) => {
+        if (e.currentTarget.open) load(true);
+      }}
+    >
+      {children[0]}
+      {loaded && children.slice(1)}
+    </details>
+  );
+}
 function Inventory({ s, save }: Props) {
   const [cat, C] = useState(""),
-    [loc, L] = useState("");
+    [loc, L] = useState(""),
+    [group, G] = useState<Group>(() =>
+      pref("group") === "location" ? "location" : "category",
+    ),
+    [sort, S] = useState<Sort>(() =>
+      Object.hasOwn(sorts, pref("sort")) ? (pref("sort") as Sort) : "standard",
+    ),
+    [filter, F] = useState<Filter>("all"),
+    [search, Q] = useState("");
+  const [more, expand] = useState(false);
+  const [day, setDay] = useState(today);
+  useEffect(() => {
+    const refresh = () => setDay(today());
+    const timer = setInterval(refresh, 60000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+  const rows = inventoryRows(s, {
+    group,
+    sort,
+    filter,
+    day,
+    category: cat,
+    location: loc,
+    search,
+  });
+  const dates = new Map(s.purchases.map((p) => [p.id, p.date]));
+  const scoped = group === "location" || !!loc || filter !== "all";
+  const matches = new Set(rows.flatMap((r) => r.shown.map((b) => b.id)));
   const locations = Array.from(
-    new Set(s.items.flatMap((i) => i.batches.map((b) => b.location))),
+    new Set(s.items.flatMap((i) => i.batches.map(place))),
   );
   return (
     <>
-      {s.items.some((i) => i.batches.some((b) => b.pending)) && (
+      <div className="browse">
+        <div className="row">
+          <select
+            aria-label="Group inventory"
+            value={group}
+            onChange={(e) => {
+              G(e.target.value as Group);
+              remember("group", e.target.value);
+            }}
+          >
+            <option value="category">By category</option>
+            <option value="location">By location</option>
+          </select>
+          <select
+            aria-label="Sort inventory"
+            value={sort}
+            onChange={(e) => {
+              S(e.target.value as Sort);
+              remember("sort", e.target.value);
+            }}
+          >
+            {Object.entries(sorts).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="filters">
+          {(["all", "expired", "soon"] as const).map((f, j) => (
+            <button
+              key={f}
+              aria-pressed={filter === f}
+              onClick={() => F(f === filter ? "all" : f)}
+            >
+              {["All", "Expired", "Next 7 days"][j]}
+            </button>
+          ))}
+        </div>
+        <div className="lookup">
+          <input
+            aria-label="Search inventory"
+            placeholder="Find an item"
+            type="search"
+            value={search}
+            onChange={(e) => Q(e.target.value)}
+          />
+          <button aria-expanded={more} onClick={() => expand(!more)}>
+            Filters
+            {cat || loc || filter === "empty" || filter === "unknown"
+              ? " •"
+              : ""}
+          </button>
+        </div>
+        {more && (
+          <>
+            {" "}
+            <div className="row">
+              <select
+                aria-label="Category"
+                value={cat}
+                onChange={(e) => C(e.target.value)}
+              >
+                <option value="">All categories</option>
+                {categories.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+              <select
+                aria-label="Location"
+                value={loc}
+                onChange={(e) => L(e.target.value)}
+              >
+                <option value="">All locations</option>
+                {locations.map((l) => (
+                  <option key={l}>{l}</option>
+                ))}
+              </select>
+            </div>
+            <div className="filters">
+              <button
+                aria-pressed={filter === "unknown"}
+                onClick={() => F(filter === "unknown" ? "all" : "unknown")}
+              >
+                Expiry unknown
+              </button>
+              <button
+                aria-pressed={filter === "empty"}
+                onClick={() => F(filter === "empty" ? "all" : "empty")}
+              >
+                Out of stock
+              </button>
+            </div>
+          </>
+        )}
+        {scoped && (
+          <small>
+            {group === "location" ? "Stock at each location. " : ""}
+            {filter === "soon"
+              ? "Today and the next six days in Toronto. "
+              : ""}
+            {[cat, loc, filter === "unknown" ? "Expiry unknown" : ""]
+              .filter(Boolean)
+              .join(" · ")}{" "}
+            Only matching batches are shown.
+          </small>
+        )}
+        {(cat || loc || filter !== "all" || search) && (
+          <button
+            onClick={() => {
+              F("all");
+              C("");
+              L("");
+              Q("");
+            }}
+          >
+            Clear filters
+          </button>
+        )}
+      </div>
+      {!rows.length && <p>No matching stock.</p>}
+      {s.items.some((i) =>
+        i.batches.some((b) => matches.has(b.id) && b.pending),
+      ) && (
         <section>
           <h2>Pending preparation</h2>
           {s.items.map((i) =>
             i.batches
-              .filter((b) => b.pending)
+              .filter((b) => matches.has(b.id) && b.pending)
               .map((b) => (
                 <div key={b.id}>
                   {b.quantity ?? "?"} {i.unit} {i.name} →{" "}
@@ -926,46 +1199,22 @@ function Inventory({ s, save }: Props) {
           )}
         </section>
       )}
-      <div className="row">
-        <select
-          aria-label="Category"
-          value={cat}
-          onChange={(e) => C(e.target.value)}
-        >
-          <option value="">All categories</option>
-          {categories.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
-        <select
-          aria-label="Location"
-          value={loc}
-          onChange={(e) => L(e.target.value)}
-        >
-          <option value="">All locations</option>
-          {locations.map((l) => (
-            <option key={l}>{l}</option>
-          ))}
-        </select>
-      </div>
-      {s.items
-        .filter(
-          (i) =>
-            (!cat || cat === i.category) &&
-            (!loc || i.batches.some((b) => b.location === loc)),
-        )
-        .map((i) => {
-          const a = stock(i);
-          const pick = i.batches.length === 1 ? i.batches[0] : undefined;
-          const quick =
-            pick &&
-            !pick.tags.includes("soup") &&
-            !batchRetail(pick) &&
-            !pick.code
-              ? shortcut(i, pick)
-              : undefined;
-          return (
-            <details className="stock-entry" key={i.id}>
+      {rows.map(({ item: i, shown, heading, status, warning }, index) => {
+        const a = stock({ ...i, batches: shown });
+        const pick = shown.length === 1 ? shown[0] : undefined;
+        const quick =
+          pick &&
+          !pick.tags.includes("soup") &&
+          !batchRetail(pick) &&
+          !pick.code
+            ? shortcut(i, pick)
+            : undefined;
+        return (
+          <Fragment key={JSON.stringify([group, heading, i.id])}>
+            {rows[index - 1]?.heading !== heading && (
+              <h2 className="inventory-title">{heading}</h2>
+            )}
+            <StockEntry>
               <summary>
                 <span>
                   {i.name}{" "}
@@ -979,6 +1228,7 @@ function Inventory({ s, save }: Props) {
                       </>
                     )}
                   </b>
+                  <small className={warning ? "due" : ""}>{status}</small>
                 </span>
                 {pick && quick && (
                   <button
@@ -1011,10 +1261,11 @@ function Inventory({ s, save }: Props) {
                   {i.category} · {suggestionNames[i.policy]}
                 </small>
               </summary>
-              {i.batches.length > 1 && (
+              <Prices item={i} s={s} />
+              {scoped && (
                 <small>
-                  Choose a batch below. Earliest expiry first, then fridge
-                  before freezer. Reserved stock follows.
+                  Showing {shown.length} of {i.batches.length} batches ·{" "}
+                  {heading}
                 </small>
               )}
               {i.unit === "portion" && (
@@ -1024,6 +1275,7 @@ function Inventory({ s, save }: Props) {
                 s={s}
                 i={i}
                 loc={loc}
+                scoped={shown}
                 render={(b, compact, brand) => (
                   <section key={b.id}>
                     <b>
@@ -1047,8 +1299,8 @@ function Inventory({ s, save }: Props) {
                           /{i.unit} ·{" "}
                         </>
                       )}
-                      {b.location} {b.tags.includes("soup") && "· Soup"}{" "}
-                      {b.bought && "· Bought " + b.bought}{" "}
+                      {place(b)} {b.tags.includes("soup") && "· Soup"}{" "}
+                      {bought(b, dates) && "· Bought " + bought(b, dates)}{" "}
                       {b.expires && "· Expires " + b.expires}
                     </small>
                     {b.quantity === null && (
@@ -1273,9 +1525,10 @@ function Inventory({ s, save }: Props) {
                 item={i}
                 save={save}
               />
-            </details>
-          );
-        })}
+            </StockEntry>
+          </Fragment>
+        );
+      })}
       <Code s={s} save={save} />
     </>
   );
@@ -1289,6 +1542,7 @@ function blank(): DraftLine {
     name: "",
     category: "Other",
     sameAsStock: true,
+    currency: "CAD",
     purchased: 1,
     purchaseUnit: "",
     inventoryQuantity: null,
@@ -1308,17 +1562,37 @@ function fresh(): Purchase {
   };
 }
 export function PurchaseForm({
+  initialItem,
   s,
   save,
   scanPhoto,
   privateMode,
   onPrep,
 }: Props & {
+  initialItem?: string;
   privateMode?: boolean;
   onPrep?: () => void;
   scanPhoto?: (file: File, s: State) => Promise<Purchase>;
 }) {
-  const [p, set] = useState(fresh),
+  const [p, set] = useState(() => {
+      const draft = fresh();
+      const i = s.items.find((x) => x.id === initialItem);
+      if (i) {
+        const sku = s.products?.find(
+          (v) => v.code === i.requestedCode && v.itemId === i.id,
+        );
+        Object.assign(draft.lines[0], {
+          itemId: i.id,
+          name: i.name,
+          category: i.category,
+          inventoryUnit: i.unit,
+          code: sku?.code,
+          retail: sku?.retail,
+          variant: sku?.variant,
+        });
+      }
+      return draft;
+    }),
     [error, warn] = useState("");
   return (
     <>
@@ -1844,6 +2118,7 @@ export function PurchaseForm({
                 {comparison(l) && (
                   <small>Effective cost · {comparison(l)}</small>
                 )}
+                {existing && <Prices s={s} item={existing} line={l} />}
                 <Pricing l={l} patch={patch} />
                 <PrepChoice
                   key={l.itemId + ":" + l.category}

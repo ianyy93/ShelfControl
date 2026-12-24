@@ -112,9 +112,14 @@ export type State = {
   nextShop: string;
 };
 export const id = () => crypto.randomUUID();
-// One shared staging calendar, independent of browser/server locale.
-export const householdDate = (instant: Date) =>
-  instant.toISOString().slice(0, 10);
+// Calendar dates stay date-only. Only instants need time zone conversion.
+const calendar = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "America/Toronto",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+export const householdDate = (instant: Date) => calendar.format(instant);
 export const today = () => householdDate(new Date());
 export const normal = (s: string) => s.trim().toLowerCase();
 const aliases: Record<string, string> = {

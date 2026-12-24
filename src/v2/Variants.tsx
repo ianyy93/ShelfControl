@@ -147,10 +147,14 @@ export function VariantInput({
     </details>
   );
 }
-export function groupStock(s: State, i: Item, location: string) {
-  const batches = ordered(i).filter(
-    (b) => !location || b.location === location,
-  );
+export function groupStock(
+  s: State,
+  i: Item,
+  location: string,
+  scoped?: Batch[],
+) {
+  const batches =
+    scoped ?? ordered(i).filter((b) => !location || b.location === location);
   const sizes = new Map<
     string,
     {
@@ -208,15 +212,17 @@ export function BatchGroups({
   i,
   loc,
   render,
+  scoped,
 }: {
   s: State;
   i: Item;
   loc: string;
+  scoped?: Batch[];
   render: (b: Batch, compact: boolean, brand?: string) => ReactNode;
 }) {
-  const { grouped, sizes, batches } = groupStock(s, i, loc);
+  const { grouped, sizes, batches } = groupStock(s, i, loc, scoped);
   if (!grouped) return <>{batches.map((b) => render(b, false))}</>;
-  const first = batches.find(
+  const first = ordered({ ...i, batches }).find(
     (b) =>
       !b.pending &&
       b.quantity &&
