@@ -130,3 +130,52 @@ Run the offline browser test with **PREVIOUS_HTML** pointing to the synthetic re
 * Check price is also available on an expanded inventory item or matched purchase line. Select a product and currency, then enter the total and quantity. New net line totals need a known quantity. Explicit printed price bases can stand alone. Weight and volume rates are per 100 g or 100 mL. Counts use the item's own unit. Distinct product identifiers, sizes, brands, currencies and bases stay separate. Older records form separate series. Only explicit deal quantities and prices or a quantity of one with a known unit can resolve v1's unit-price versus total ambiguity. Review the originals in History. Unknown currency or unspecified package size requires confirmation before showing comparative statistics.
 * The bars show up to 12 observations, oldest first. Last, median and lowest use the full selected series. Guidance requires observations on two dates within 90 days and uses a 10% difference from the median. It does not assess stock need or predict future sales. A quote is discarded on close.
 * Use the same browser storage and origin for the upgrade. No storage migration, reset or re-import is required. To exercise the upgrade locally serve the new HTML on port 4193 and run `PREVIOUS_HTML=/path/to/synthetic-v11.html node checks/storeView.mjs` with Chromium and WebKit installed. This intercepts one page load with the old synthetic app, edits a synthetic private copy and verifies the saved snapshot after reload.
+
+### Private review revision 13
+
+Inventory hides known empty items by default. Use **Show out of stock**, search by name, or **Filters → Out of stock**. The complete catalogue remains available in Shopping and Record purchase. Unknown quantities, pending prep and unresolved imported totals remain visible.
+
+**History → Review stock/units** is available inside a browser-local private copy. Use it after a new import or directly on an existing copy on the same origin. No reset or re-import is necessary. The device alone reads the proposal, which can contain sensitive original data. Never add a household file to source control, static assets or logs.
+
+#### Correction file
+
+Use **Load correction JSON** to select a JSON file or paste text and choose **Preview corrections**. Use UTF-8, up to 12,000,000 bytes for a file. Here is an entirely synthetic example.
+
+```json
+{
+  "format": "shelfcontrol-stock-review",
+  "version": 1,
+  "changes": [
+    {
+      "source": {
+        "name": "Fixture tins",
+        "category": "pantry",
+        "inventoryQuantity": 10,
+        "inventoryEntries": [
+          {"quantity": 5, "amount": 425, "unit": "g", "location": "Pantry", "brand": "Fixture"},
+          {"quantity": 5, "amount": 180, "unit": "g", "location": "Shelf"}
+        ]
+      },
+      "category": "Canned & Preserved Foods",
+      "unit": "can",
+      "batches": ["packages", "packages"]
+    }
+  ]
+}
+```
+
+* Supply 1–1,000 changes. Each change has exactly the four fields shown. Use the complete original item object for `source`, including unchanged entries, price and activity histories and timestamps if present. Exclude account metadata. Preserve array order and data types. The same allowlist as the original stock importer strips external IDs and unknown fields. Comparison uses the entire canonical saved source, with object keys sorted. Where the saved row has no brand/package fields or no price currency, these later optional fields are omitted from that comparison for older copies. Incoming data cannot restore absent metadata or supply new stock. Distinctions lost in the original import cannot be reconstructed. Exclude records that are indistinguishable after projection. Duplicate targets, nonunique sources, missing rows, edited rows, previously reviewed items, outstanding unprocessed quantities and rows without batches are skipped. Never use an item name alone.
+* The category must match a label from `src/v2/domain.ts` exactly. Canonical unit keys are `pcs portion head bunch slice dozen pack bag tray carton bottle can box jar roll package tub case pouch g kg lb oz ml l`. Unsupported targets, unknown methods and malformed changes reject the draft. The file never accepts replacement quantities, prices, item IDs, batch IDs, arbitrary patch operations or new records.
+* Supply one method per original entry in order. For a positive item total without entries the mapper creates one unknown batch, so use `["check"]`. Omit zero items without batches.
+  * `packages` proposes recorded package count only for a packaging target. Use only when one package really corresponds to one target unit. Check any proposed printed size separately. Clear the size checkbox for variable contents.
+  * `contents` proposes count × explicit amount in a compatible unit. Two bags with amount 3 and unit pack produce 6 individual packs. Only compatible mass or volume units can convert across units.
+  * `individual` is an explicit proposal for target pack where the original unit is serving or servings and the amount is a positive integer. Use only with evidence that each serving is an individual pack. The reviewer must verify this correspondence.
+  * `check` leaves the quantity blank. Use this whenever the source is incomplete, price-like, variable or ambiguous. Never infer portions from mass or put proposed physical quantities in the file. Opened entries, variable labels, fractional package counts, inconsistent totals and invalid expiry do not get automatic quantities. Leave them unchecked until verified.
+* Expand each proposal. Inspect the original evidence, target category, unit, quantity, location, expiry and optional size. Adjust the amount after counting. Uncheck a batch to leave it untouched within the same unit. Unit changes require all batches. Select each verified item explicitly. Review the selected items, then **Review changes → Apply checked changes**. Cancel writes nothing. Selected amounts must be finite, nonnegative, at most 100 million, and whole for cans and packs.
+* The local IndexedDB transaction checks generation and revision, re-creates the import baseline, validates every selected item, and commits all or none. It keeps stock IDs, originals, prices and activity, and appends a before/after history entry per item. Each reviewed item is locked against repeat proposals, including partially reviewed items. Skipped batches retain their values. Use ordinary inventory controls for later edits. The raw proposal and uncommitted selections are temporary. Review again after leaving History.
+
+#### Receipt review
+
+Use Record purchase to type a name, pick a catalogue item, or import assistant JSON. The top three local candidates consider name similarity, variant, barcode, brand, printed size and same-store aliases. A conflict is a prompt to review. Choosing a suggestion may replace the draft variant. A manual existing-item choice counts as confirmation. Check each new product, barcode selection and external receipt line before **Confirm purchase**. Recheck external lines after edits. Conflicting IDs or units require uncertainty review. Incompatible quantities are cleared. Confirming the saved purchase records its alias for later suggestions. There is no autonomous receipt writer or Muse connection.
+
+Run `PREVIOUS_HTML=/path/to/synthetic-v12.html node checks/reviewStock.mjs` against the built offline preview on port 4193. Omit the environment variable to exercise a fresh import. The synthetic workflow uses paste in Chromium and a local proposal file in WebKit.

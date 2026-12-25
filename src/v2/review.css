@@ -560,3 +560,10 @@ section > h2 {
 .bars span:last-child{background:#164f3e}
 .prices .row {display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:5px}
 .prices [role="status"] {background:#fff1d5;padding:10px;border-radius:10px}
+.stock-review .apply-review {position:sticky;top:calc(var(--page) + 82px);z-index:2;background:white;padding-block:3px}
+.stock-review details,.stock-review section,.matches button,.confirm-line {overflow-wrap:anywhere;min-width:0}
+.matches button {text-align:left;width:100%;margin:2px 0}
+.matches button small {display:block}
+.confirm-line {padding:8px;background:#edf4ec;border-radius:10px}
+@media(max-height:510px){.stock-review .apply-review{position:static}}
+@media(max-width:540px){.stock-review .row{display:grid;grid-template-columns:minmax(0,1fr)}}

@@ -42,9 +42,13 @@ try {
   await click("Record purchase");
   await click("Sample scan · no upload");
   await check();
+  for (const box of await p.locator(".confirm-line input").all())
+    await box.check();
   await click("Confirm purchase");
   await p.getByText(/Purchase recorded/).waitFor();
   await click("Sample scan · no upload");
+  for (const box of await p.locator(".confirm-line input").all())
+    await box.check();
   await click("Confirm purchase");
   await p.getByText(/Possible duplicate/).waitFor();
   await click("Inventory");
@@ -115,6 +119,8 @@ try {
     }),
   );
   await click("Review import");
+  for (const box of await p.locator(".confirm-line input").all())
+    await box.check();
   await click("Confirm purchase");
   await p.getByText(/Purchase recorded/).waitFor();
   await click("Inventory");
@@ -127,6 +133,8 @@ try {
   await fill("Purchased", "1.4");
   await p.getByLabel("Purchase unit").selectOption("kg");
   await fill("Total price", "8");
+  for (const box of await p.locator(".confirm-line input").all())
+    await box.check();
   await click("Confirm purchase");
   await p.getByText(/Purchase recorded/).waitFor();
   await p.reload();
@@ -149,7 +157,10 @@ try {
     .getByText("2 portions", { exact: true })
     .waitFor();
   await click("History");
-  await p.locator("summary").filter({ hasText: /^Butcher/ }).click();
+  await p
+    .locator("summary")
+    .filter({ hasText: /^Butcher/ })
+    .click();
   await p
     .getByText("Pork neck bones · 1.4 kg · 8.00", { exact: true })
     .waitFor();

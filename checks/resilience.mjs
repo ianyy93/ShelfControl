@@ -95,6 +95,8 @@ try {
   await other.close();
   mode = "read503";
   await p.getByLabel("Stock quantity (pcs)").fill("2");
+  for (const box of await p.locator(".confirm-line input").all())
+    await box.check();
   await click("Confirm purchase");
   await p.getByText(/Service limit or error|Connection/i).waitFor();
   assert.equal(
@@ -106,6 +108,8 @@ try {
 
   const name = "Replay carrots " + Date.now();
   await p.getByLabel("Name", { exact: true }).fill(name);
+  for (const box of await p.locator(".confirm-line input").all())
+    await box.check();
   await click("Confirm purchase");
   await p.getByText(/Purchase recorded/).waitFor();
   // 2. Ambiguous 503 on consumption commit -> exact key/revision/command reuse.

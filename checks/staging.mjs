@@ -40,6 +40,8 @@ try {
   await p.getByLabel("Store", { exact: true }).fill(store);
   await p.getByLabel("Stock quantity (pcs)").fill("2");
   await p.getByLabel(/Uncertain/).uncheck();
+  for (const box of await p.locator(".confirm-line input").all())
+    await box.check();
   await click(p, "Confirm purchase");
   await q
     .locator("summary")
@@ -78,6 +80,8 @@ try {
   raw.id = raw.store;
   await p.getByLabel("Assistant JSON").fill(JSON.stringify(raw));
   await click(p, "Review import");
+  for (const box of await p.locator(".confirm-line input").all())
+    await box.check();
   await click(p, "Confirm purchase");
   await click(q, "History");
   await q
@@ -92,6 +96,8 @@ try {
     .selectOption("Meat & Seafood");
   await p.getByLabel("Stock quantity (pcs)").fill("9");
   await p.getByText("Repack this item", { exact: true }).click();
+  for (const box of await p.locator(".confirm-line input").all())
+    await box.check();
   await click(p, "Save & process now");
   const panel = p
     .locator("details")

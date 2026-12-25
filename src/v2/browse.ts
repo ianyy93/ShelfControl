@@ -56,6 +56,7 @@ export function inventoryRows(
     category?: string;
     location?: string;
     search?: string;
+    showEmpty?: boolean;
   },
 ) {
   const { group, sort, day, filter } = view;
@@ -76,20 +77,56 @@ export function inventoryRows(
     stamp: string;
     status: string;
     warning: boolean;
+    unresolved: boolean;
   }[] = [];
   for (const item of s.items) {
     if (view.category && item.category !== view.category) continue;
     if (view.search && !normal(item.name).includes(normal(view.search)))
       continue;
     const active = ordered(item).filter((b) => b.quantity !== 0);
-    if (filter === "empty" && active.length) continue;
+    const raw = item.legacy as
+      | {
+          inventoryQuantity?: number;
+          unprocessedQuantity?: number;
+          inventoryEntries?: unknown[];
+        }
+      | undefined;
+    const unresolved =
+      !active.length &&
+      !!raw &&
+      !s.history.some((h) => h.id === "review:" + item.id) &&
+      (!!raw.unprocessedQuantity ||
+        (!!raw.inventoryQuantity &&
+          !s.events?.some((e) => e.itemId === item.id) &&
+          !s.purchases.some((p) =>
+            p.lines.some((l) => l.itemId === item.id),
+          )) ||
+        (raw.inventoryQuantity == null &&
+          Array.isArray(raw.inventoryEntries) &&
+          !raw.inventoryEntries.length));
+    if (filter === "empty" && (active.length || unresolved)) continue;
+    if (
+      !active.length &&
+      !unresolved &&
+      !view.showEmpty &&
+      !view.search?.trim() &&
+      filter !== "empty"
+    )
+      continue;
     const sets = new Map<string, Batch[]>();
     if (
       !active.length &&
       !view.location &&
       (filter === "empty" || filter === "all")
     )
-      sets.set(group === "location" ? "Out of stock" : item.category, []);
+      sets.set(
+        group === "location"
+          ? unresolved
+            ? "Unassigned"
+            : "Out of stock"
+          : item.category,
+        [],
+      );
     for (const b of active) {
       if (view.location && place(b) !== view.location) continue;
       if (filter !== "all" && expiry(b, day) !== filter) continue;
@@ -107,7 +144,8 @@ export function inventoryRows(
         .filter((d): d is string => !!d && validDate(d))
         .sort()[0];
       const notes = [];
-      if (!shown.length) notes.push("Out of stock");
+      if (!shown.length)
+        notes.push(unresolved ? "Check original stock" : "Out of stock");
       if (statuses.has("expired")) {
         const expired = shown.filter((b) => expiry(b, day) === "expired");
         const n = expired.reduce((sum, b) => sum + (b.quantity ?? 0), 0);
@@ -135,6 +173,7 @@ export function inventoryRows(
         shown,
         stamp: value,
         status: notes.join(" · "),
+        unresolved,
         warning: statuses.has("expired") || statuses.has("soon"),
       });
     }

@@ -31,6 +31,7 @@ try {
   const url = process.argv[2] || "http://localhost:4173";
   await p.goto(url);
   await click("Inventory");
+  await p.getByLabel("Show out of stock").check();
   await noodles.locator(":scope > summary").click();
   await click("Use all", noodles);
   await noodles.getByText("0 packs", { exact: true }).waitFor();
@@ -55,7 +56,10 @@ try {
   await click("Use 1 pack", first);
   await noodles.getByText("7 packs", { exact: true }).waitFor();
   await click("History");
-  await p.locator("summary").filter({ hasText: /^Mixed bags/ }).click();
+  await p
+    .locator("summary")
+    .filter({ hasText: /^Mixed bags/ })
+    .click();
   await p.getByText(/1 bag × 3 packs = 3 packs · 2.75/).waitFor();
   await p.getByText(/1 bag × 5 packs = 5 packs · 4.50/).waitFor();
   await begin("Custom");

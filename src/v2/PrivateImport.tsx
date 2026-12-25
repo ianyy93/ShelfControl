@@ -162,7 +162,8 @@ export function PrivateImport({
           <p>
             Confirm all rows belong to the same household. Prices and activity
             are retained as original records, not new purchases. Unknown
-            quantities are excluded from totals.
+            quantities are excluded from totals. After import, open History →
+            Review stock/units to check proposed changes before applying them.
           </p>
           <button onClick={() => choose(rows.map((r) => r.item.id))}>
             Select all {rows.length} items

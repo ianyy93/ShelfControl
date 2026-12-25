@@ -887,7 +887,8 @@ export function assistant(raw: string, s: State): Purchase {
       typeof p.store === "string" &&
       typeof p.date === "string" &&
       (!p.receiptRef || typeof p.receiptRef === "string") &&
-      Array.isArray(p.lines),
+      Array.isArray(p.lines) &&
+      p.lines.length <= 80,
     "Expected a receipt with id, store, date and lines.",
   );
   const draft: Purchase = {
@@ -902,34 +903,37 @@ export function assistant(raw: string, s: State): Purchase {
         ? s.products?.find((x) => x.code === barcode(l.code!))
         : findAlias(s, p.store, l.name);
       const item = s.items.find((i) =>
-        sku
-          ? i.id === sku.itemId
-          : i.id === l.itemId || normal(i.name) === normal(l.name),
+        sku ? i.id === sku.itemId : normal(i.name) === normal(l.name),
       );
-      assert(
-        !item ||
-          ((!l.itemId || l.itemId === item.id) &&
-            (sku || normal(item.name) === normal(l.name))),
-        "Check existing item match",
-      );
+      // External ids are hints, never authority. Preserve the raw input separately.
+      const incompatible =
+        item &&
+        (l.inventoryUnit
+          ? convert(1, l.inventoryUnit, item.unit) === null
+          : l.inventoryQuantity != null);
+      const conflict =
+        !!l.itemId &&
+        s.items.some((i) => i.id === l.itemId) &&
+        item?.id !== l.itemId;
       return {
         ...l,
+        alias: l.alias || l.name,
+        name: item?.name || l.name,
         ...(sku
           ? {
-              name: item!.name,
               code: sku.code,
               variant: sku.variant,
               retail: l.retail ?? sku.retail,
             }
           : {}),
         id: l.id || id(),
-        itemId: l.itemId || item?.id || id(),
-        inventoryUnit:
-          l.inventoryQuantity == null && item
-            ? item.unit
-            : (l.inventoryUnit ?? item?.unit),
-        inventoryQuantity: l.inventoryQuantity ?? null,
-        category: l.category ?? item?.category ?? "Other",
+        itemId: item?.id || id(),
+        inventoryUnit: incompatible
+          ? item.unit
+          : l.inventoryUnit || item?.unit || "",
+        inventoryQuantity: incompatible ? null : (l.inventoryQuantity ?? null),
+        uncertain: !!l.uncertain || conflict || !!incompatible,
+        category: item?.category ?? l.category ?? "Other",
         label: l.label ?? "",
         location: l.location ?? "",
         tags: l.tags ?? [],

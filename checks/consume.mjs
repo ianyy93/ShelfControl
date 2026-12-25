@@ -27,6 +27,7 @@ try {
     x.locator(":scope > summary").getByText(t, { exact: true }).waitFor();
   await p.goto(process.argv[2] || "http://localhost:4173/ShelfControl.html");
   await click("Inventory");
+  await p.getByLabel("Show out of stock").check();
   const pork = await expand("Pork chops");
   await click("Use whole pack · 5 pcs", pork);
   await total(pork, "4 pcs");
@@ -48,6 +49,8 @@ try {
   await fill("Stock quantity (g)", "600");
   await p.getByText("Optional prep").click();
   await p.getByText("Repack this item", { exact: true }).click();
+  for (const box of await p.locator(".confirm-line input").all())
+    await box.check();
   await click("Save & process now");
   const panel = p.locator("main > section").first();
   await click("Process now · Purple millet", panel);

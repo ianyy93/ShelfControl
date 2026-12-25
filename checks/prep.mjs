@@ -20,6 +20,8 @@ try {
     .getByText(/Average ≈ CAD 0.90/)
     .first()
     .waitFor();
+  for (const box of await p.locator(".confirm-line input").all())
+    await box.check();
   await click("Confirm purchase");
   await p.getByText(/Purchase recorded/).waitFor();
   await click("Inventory");
@@ -47,7 +49,7 @@ try {
   await p.getByText("23 pcs", { exact: true }).waitFor();
   const meat = p
     .locator("main > details")
-    .filter({has:p.locator("summary").filter({hasText:"Wagyu"})});
+    .filter({ has: p.locator("summary").filter({ hasText: "Wagyu" }) });
   await meat.locator(":scope > summary").click();
   await click("Use whole pack · 300 g", meat);
   await p.getByText("500 g", { exact: true }).waitFor();
@@ -65,6 +67,8 @@ try {
   await click("Look up");
   await fill("Variant & size", "Spicy trio");
   await fill("Store receipt alias", "NDL03");
+  for (const box of await p.locator(".confirm-line input").all())
+    await box.check();
   await click("Confirm purchase");
   await p.getByText(/Purchase recorded/).waitFor();
   await click("Inventory");
