@@ -1,3 +1,4 @@
+import { today } from "./domain";
 import { PrepChoice } from "./PrepChoice";
 import { UnitSelect, ask } from "./Controls";
 import { shortcut, consumeSelected, ordered } from "./domain";
@@ -323,7 +324,7 @@ export function Process({ s, save, i, b }: Props & { i: Item; b: Batch }) {
   const [rows, update] = useState([
     { quantity: "", label: "", location: b.location, expires: b.expires || "" },
   ]);
-  if (b.quantity === null) return null;
+  if (b.quantity === null || (b.expires && b.expires < today())) return null;
   return (
     <details>
       <summary>Process now · {i.name}</summary>
@@ -333,7 +334,15 @@ export function Process({ s, save, i, b }: Props & { i: Item; b: Batch }) {
           const f = new FormData(e.currentTarget);
           const inputAmt = Number(f.get("input")),
             wasteAmt = Number(f.get("waste")),
-            outs = rows.map((r) => ({ ...r, quantity: +r.quantity }));
+            outs = rows.map((r) => ({
+              ...r,
+              label:
+                r.label.trim() ||
+                [b.label || i.name, b.bought, "#" + (rows.indexOf(r) + 1)]
+                  .filter(Boolean)
+                  .join(" "),
+              quantity: +r.quantity,
+            }));
           save(
             (x) =>
               processStock(
@@ -391,30 +400,43 @@ export function Process({ s, save, i, b }: Props & { i: Item; b: Batch }) {
         {rows.map((r, j) => (
           <fieldset key={j}>
             <legend>Batch {j + 1}</legend>
-            {(["quantity", "label", "location", "expires"] as const).map(
-              (k) => (
-                <label key={k}>
-                  {k === "quantity" ? "Yield (" + t.unit + ")" : k}
-                  <input
-                    type={
-                      k === "expires"
-                        ? "date"
-                        : k === "quantity"
-                          ? "number"
-                          : "text"
-                    }
-                    step="any"
-                    value={r[k]}
-                    onChange={(e) =>
-                      update(
-                        rows.map((v, n) =>
-                          n === j ? { ...v, [k]: e.target.value } : v,
-                        ),
-                      )
-                    }
-                  />
-                </label>
-              ),
+            {(["quantity", "location", "label", "expires"] as const).map(
+              (k) => {
+                const field = (
+                  <label key={k}>
+                    {k === "quantity" ? "Yield (" + t.unit + ")" : k}
+                    <input
+                      type={
+                        k === "expires"
+                          ? "date"
+                          : k === "quantity"
+                            ? "number"
+                            : "text"
+                      }
+                      step="any"
+                      value={r[k]}
+                      onChange={(e) =>
+                        update(
+                          rows.map((v, n) =>
+                            n === j ? { ...v, [k]: e.target.value } : v,
+                          ),
+                        )
+                      }
+                    />
+                  </label>
+                );
+                return k === "quantity" ? (
+                  field
+                ) : (
+                  <details key={k}>
+                    <summary>
+                      {k} ·{" "}
+                      {r[k] || (k === "label" ? "Auto #" + (j + 1) : "Unset")}
+                    </summary>
+                    {field}
+                  </details>
+                );
+              },
             )}
             {j > 0 && (
               <button
@@ -429,7 +451,15 @@ export function Process({ s, save, i, b }: Props & { i: Item; b: Batch }) {
         <button
           type="button"
           onClick={() =>
-            update([...rows, { ...rows.at(-1)!, label: "", quantity: "" }])
+            update([
+              ...rows,
+              {
+                location: b.location,
+                expires: b.expires || "",
+                label: "",
+                quantity: "",
+              },
+            ])
           }
         >
           + Output batch

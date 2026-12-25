@@ -1,3 +1,4 @@
+import { readiness } from "./domain";
 import { useState } from "react";
 import {
   categories,
@@ -242,7 +243,8 @@ export function SharedGoal({
       {members.map((i) => (
         <div key={i.id} className="stock-peek">
           <span>
-            {i.name} {i.shopping > 0 && " · " + i.shopping + " on list"}
+            {i.name} <small>{readiness(i)}</small>{" "}
+            {i.shopping > 0 && " · " + i.shopping + " on list"}
           </span>
           <button onClick={() => add(i, 1)}>+ 1 {i.unit}</button>
         </div>

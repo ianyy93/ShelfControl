@@ -58,6 +58,11 @@ try {
     if (j) await click("+ Output batch", panel);
     const f = panel.locator("fieldset").nth(j);
     await f.locator("input").first().fill(q);
+    for (const k of ["label", "location"])
+      await f
+        .locator("summary")
+        .filter({ hasText: new RegExp("^" + k) })
+        .click();
     await fill("label", "Jar " + j, f);
     await fill("location", "Pantry", f);
   }

@@ -74,17 +74,34 @@ const receipt = z
     store: name,
     date: name,
     receiptRef: text.optional(),
+    subtotal: z.number().optional(),
+    total: z.number().optional(),
+    tax: z.number().optional(),
+    discount: z.number().optional(),
+    reviewed: z
+      .object({
+        draft: z.string().max(100000),
+        revision: z.number().int(),
+        candidates: z.array(name),
+      })
+      .optional(),
     source: z.enum(["manual", "assistant", "gemini"]),
     lines: z.array(line).min(1).max(80),
     original: z.unknown().optional(),
   })
   .strict();
 const operation = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("discard") }).strict(),
   z
     .object({ kind: z.literal("consume"), quantity: positive.nullable() })
     .strict(),
   z
-    .object({ kind: z.literal("resolve"), quantity: positive, unit: name })
+    .object({
+      kind: z.literal("resolve"),
+      adjust: positive.optional(),
+      quantity: positive,
+      unit: name,
+    })
     .strict(),
   z.object({ kind: z.literal("move"), location: name }).strict(),
   z
@@ -241,7 +258,7 @@ export function execute(s: State, raw: unknown): State {
             retailKey(b.retail) === retailKey(c.meta.retail),
             "Check barcode variant",
           );
-        if (b.parent && b.expires)
+        if (b.expires && (b.parent || b.expires < today()))
           assert(c.meta.expires && c.meta.expires <= b.expires);
         Object.assign(b, { mealEstimate: undefined, ...c.meta });
       })(s);

@@ -108,6 +108,11 @@ try {
     if (j) await click(panel, "+ Output batch");
     const field = panel.locator("fieldset").nth(j);
     await field.locator("input").first().fill(n);
+    for (const k of ["label", "location"])
+      await field
+        .locator("summary")
+        .filter({ hasText: new RegExp("^" + k) })
+        .click();
     await field.getByLabel("location", { exact: true }).fill("Freezer");
     await field.getByLabel("label", { exact: true }).fill("Pack " + j);
   }

@@ -51,6 +51,10 @@ try {
   await panel.getByLabel("Find or add output").fill("Carrot soup");
   await click("Carrot soup · portion", panel);
   await quantity.fill("3");
+  await panel
+    .locator("summary")
+    .filter({ hasText: /^location/ })
+    .click();
   await panel.getByLabel("location", { exact: true }).fill("Fridge");
   await click("Confirm processing", panel);
   await p.getByText(/Processed/).waitFor();

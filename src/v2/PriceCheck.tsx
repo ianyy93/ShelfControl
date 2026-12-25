@@ -158,7 +158,11 @@ function Chart({
             <br />
           </b>
         )}
-        {advice(g, day, comparison, confirmed)}
+        {advice(g, day, comparison, confirmed)}{" "}
+        <small>
+          {g.points.length} prices · {g.points[0].date} – {last.date} · Check
+          stock separately.
+        </small>
       </p>
       <small>
         Typical is the median. A difference of 10% or more flags a deal or a

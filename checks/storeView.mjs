@@ -56,11 +56,11 @@ for (const engine of [chromium, webkit]) {
       await label("Total CAD", panel).fill("15");
       await label("Quantity", panel).fill("2");
 
-      await panel.getByText(/Good price/).waitFor();
+      await panel.getByText(/Below your typical price/).waitFor();
       await fit();
       await shot("price");
       await label("Total CAD", panel).fill("30");
-      await panel.getByText(/Wait if/).waitFor();
+      await panel.getByText(/Above typical/).waitFor();
       await click("Price records · newest first", panel);
       await panel
         .getByText(/Corner shop · 11.00/)

@@ -172,6 +172,7 @@ async function run() {
   );
   const order = {
     ...sampleReceipt,
+    source: "manual" as const,
     id: id(),
     store: id(),
     lines: [

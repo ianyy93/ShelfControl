@@ -175,7 +175,7 @@ export const sampleReceipt: Purchase = {
   store: "Sample grocery store",
   date: today(),
   receiptRef: "DEMO-001",
-  source: "gemini",
+  source: "demo",
   lines: [
     {
       id: "demo-line-1",

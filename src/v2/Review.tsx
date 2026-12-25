@@ -2,6 +2,7 @@ import { Daily } from "./Daily";
 import { Targets, SharedGoal } from "./Targets";
 import { participates } from "./domain";
 import { PrepSetting } from "./PrepChoice";
+import { reviewRows } from "./reconcile";
 import { StockReview } from "./StockReview";
 import { candidates, confirmation } from "./matching";
 import { Fragment, type ReactNode } from "react";
@@ -72,6 +73,10 @@ import {
   recommendations,
   changeBatch,
   recordPurchase,
+  receiptKey,
+  receiptIssues,
+  readiness,
+  usable,
   assistant,
   id,
   today,
@@ -405,6 +410,8 @@ export default function Review({
           />
         ) : tab === 1 ? (
           <Inventory
+            history={() => go(3)}
+            privateMode={!!endCopy}
             s={s}
             save={save}
             purchase={(id) => {
@@ -866,8 +873,10 @@ function Shopping({
           <section key={w.category}>
             <b>{w.category}</b>
             <p>
-              Estimated coverage · {fmt(w.meals)} meals covered · {fmt(w.gap)}{" "}
-              more needed {w.unknown > 0 && "· Check unknown batches"}
+              Estimated coverage · {fmt(w.meals)} meals covered ·{" "}
+              {w.pending || w.unknown
+                ? "Check preparation and estimates first"
+                : fmt(w.gap) + " more needed"}
             </p>
             {w.pending && (
               <p>Review pending preparation before shopping. Yield unknown.</p>
@@ -896,7 +905,9 @@ function Shopping({
                 </small>
               </span>
             </summary>
-            {i.shopping >= gap ? (
+            {unknown ? (
+              <small>Check quantity before adding</small>
+            ) : i.shopping >= gap ? (
               <small>On list</small>
             ) : (
               <button
@@ -1033,6 +1044,12 @@ function SuggestionSettings({
 }
 
 function available(i: Item) {
+  if (
+    i.batches.some(
+      (b) => b.pending || !usable(b, today()) || b.quantity === null,
+    )
+  )
+    return readiness(i);
   const n = stock(i, today());
   return (
     "On hand · " +
@@ -1074,10 +1091,16 @@ function StockEntry({ children }: { children: ReactNode[] }) {
   );
 }
 function Inventory({
+  history,
+  privateMode,
   s,
   save,
   purchase,
-}: Props & { purchase: (id: string) => void }) {
+}: Props & {
+  history: () => void;
+  privateMode: boolean;
+  purchase: (id: string) => void;
+}) {
   const [cat, C] = useState(""),
     [loc, L] = useState(""),
     [group, G] = useState<Group>(() =>
@@ -1100,6 +1123,40 @@ function Inventory({
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
+  const [queue, toggleQueue] = useState(false);
+  const inbox = privateMode
+    ? reviewRows(s).filter(
+        (r) =>
+          !r.complete && !r.blocked && (r.issues.length || r.approved.length),
+      )
+    : [];
+  const tasks = s.items
+    .map((i) => {
+      const reasons = new Set<string>();
+      for (const b of i.batches) {
+        if (!usable(b, day)) reasons.add("Expired");
+        else if (
+          b.expires &&
+          Date.parse(b.expires) - Date.parse(day) <= 604800000
+        )
+          reasons.add("Due soon");
+        if (b.pending) reasons.add("Prepare");
+        if (b.quantity === null) reasons.add("Check quantity");
+        if (
+          !b.pending &&
+          usable(b, day) &&
+          !i.mealsPerUnit &&
+          b.mealEstimate === undefined &&
+          (i.policy === "weekly" ||
+            s.targets?.some(
+              (t) => participates(i, t) && t.mode === "meals" && !t.rate,
+            ))
+        )
+          reasons.add("Estimate meals");
+      }
+      return { i, reasons };
+    })
+    .filter((x) => x.reasons.size);
   const rows = inventoryRows(s, {
     group,
     sort,
@@ -1118,6 +1175,51 @@ function Inventory({
   );
   return (
     <>
+      <button aria-expanded={queue} onClick={() => toggleQueue(!queue)}>
+        Review stock ·{" "}
+        {
+          new Set([...tasks.map((x) => x.i.id), ...inbox.map((r) => r.item.id)])
+            .size
+        }{" "}
+        items
+      </button>
+      {queue && (
+        <div>
+          {inbox.length > 0 && (
+            <button onClick={history}>
+              Review imported units & categories in History · {inbox.length}
+            </button>
+          )}
+          {tasks.map(({ i, reasons }) => (
+            <button
+              key={i.id}
+              onClick={() => {
+                F("all");
+                C("");
+                L("");
+                Q(i.name);
+                showZeros(true);
+                toggleQueue(false);
+                requestAnimationFrame(() => {
+                  const d = Array.from(
+                    document.querySelectorAll<HTMLDetailsElement>(
+                      ".stock-entry",
+                    ),
+                  ).find((x) =>
+                    x.querySelector("summary")?.textContent?.includes(i.name),
+                  );
+                  if (d) {
+                    d.open = true;
+                    d.scrollIntoView({ block: "center" });
+                  }
+                });
+              }}
+            >
+              {i.name} · {[...reasons].join(", ")}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="browse">
         <div className="row">
           <select
@@ -1295,6 +1397,12 @@ function Inventory({
                         </>
                       )}
                     </b>
+                    {shown.some(
+                      (b) =>
+                        b.pending || !usable(b, day) || b.quantity === null,
+                    ) && (
+                      <small>{readiness({ ...i, batches: shown }, day)}</small>
+                    )}
                     <small className={warning ? "due" : ""}>{status}</small>
                   </span>
                   {pick && quick && (
@@ -1416,6 +1524,33 @@ function Inventory({
                               quantity = +val(f, "amount"),
                               location = val(f, "place") || "Unassigned",
                               label = val(f, "label");
+                            if (kind === "discard")
+                              return void save(
+                                (x) => {
+                                  if (
+                                    x.revision !== s.revision ||
+                                    !f.has("discard")
+                                  )
+                                    throw Error(
+                                      "Check discard and review the current batch first.",
+                                    );
+                                  return changeBatch(x, i.id, b.id, {
+                                    kind: "discard",
+                                  });
+                                },
+                                "Discarded · " + i.name,
+                                "discard:" + b.id + ":" + s.revision,
+                              );
+                            const adjust = f.has("adjust")
+                              ? Math.min(
+                                  i.shopping,
+                                  convert(
+                                    quantity,
+                                    i.unit,
+                                    i.shoppingUnit || i.unit,
+                                  ) ?? 0,
+                                )
+                              : undefined;
                             if (kind === "save")
                               return void save(
                                 editItem(i.id, "Updated batch", (x) => {
@@ -1446,7 +1581,13 @@ function Inventory({
                                     prepared: f.has("prepared"),
                                     location,
                                     label,
-                                    expires: val(f, "expiry"),
+                                    expires:
+                                      b.expires &&
+                                      (b.parent || !usable(b, day)) &&
+                                      (!val(f, "expiry") ||
+                                        val(f, "expiry") > b.expires)
+                                        ? b.expires
+                                        : val(f, "expiry"),
                                     tags: [
                                       ...b.tags.filter((t) => t !== "soup"),
                                       ...(f.has("soup") ? ["soup"] : []),
@@ -1461,7 +1602,7 @@ function Inventory({
                               kind === "split"
                                 ? { kind, quantity, location, label }
                                 : kind === "resolve"
-                                  ? { kind, quantity, unit: i.unit }
+                                  ? { kind, quantity, unit: i.unit, adjust }
                                   : {
                                       kind: "consume",
                                       quantity:
@@ -1476,6 +1617,11 @@ function Inventory({
                                   JSON.stringify(latest) !== JSON.stringify(b)
                                 )
                                   throw Error("Batch changed. Review again.");
+                                if (
+                                  adjust !== undefined &&
+                                  x.revision !== s.revision
+                                )
+                                  throw Error("List changed. Review again.");
                                 return changeBatch(
                                   x,
                                   i.id,
@@ -1491,6 +1637,7 @@ function Inventory({
                                     : batchAction.kind === "resolve"
                                       ? {
                                           kind: "resolve",
+                                          adjust,
                                           quantity,
                                           unit: i.unit,
                                         }
@@ -1511,14 +1658,37 @@ function Inventory({
                             );
                           }}
                         >
+                          {!usable(b, day) && (
+                            <>
+                              <label>
+                                <input type="checkbox" name="discard" />
+                                Expired · discard this entire batch
+                              </label>
+                              <button value="discard">Discard batch</button>
+                            </>
+                          )}
                           <label>
                             Amount ({i.unit})
                             <input name="amount" type="number" step="any" />
                           </label>
                           {b.quantity === null ? (
-                            <button value="resolve">Resolve</button>
+                            <>
+                              {i.shopping > 0 &&
+                                (!i.requestedCode ||
+                                  i.requestedCode === b.code) &&
+                                convert(1, i.unit, i.shoppingUnit || i.unit) !==
+                                  null && (
+                                  <label>
+                                    <input name="adjust" type="checkbox" />
+                                    Reduce list by resolved amount (up to{" "}
+                                    {i.shopping} {i.shoppingUnit || i.unit})
+                                  </label>
+                                )}
+                              <button value="resolve">Resolve</button>
+                            </>
                           ) : (
-                            !b.pending && (
+                            !b.pending &&
+                            usable(b, day) && (
                               <>
                                 <button value="consume">Consume</button>
                                 {(!b.prepared ||
@@ -1714,16 +1884,32 @@ export function PurchaseForm({
     }),
     [error, warn] = useState("");
   const [checks, review] = useState(new Map<string, string>());
+  const issues = receiptIssues(s, {
+    ...p,
+    lines: p.lines.map((l: DraftLine) =>
+      p.source === "manual" && l.sameAsStock
+        ? {
+            ...l,
+            purchased: l.inventoryQuantity ?? 0,
+            purchaseUnit: l.inventoryUnit,
+          }
+        : l,
+    ),
+  });
+  const [approval, approve] = useState("");
+  const signature = JSON.stringify([p, s.revision, issues.candidates]);
   const external = p.source !== "manual";
   const needs = (l: PurchaseLine) =>
     external || !!l.code || !s.items.some((i) => i.id === l.itemId);
   const confirmed = (l: PurchaseLine) =>
     !needs(l) || checks.get(l.id) === confirmation(l, p.store, external);
   function set(next: Purchase) {
+    approve("");
     if (next.id !== p.id) review(new Map());
     setDraft(next);
   }
   function load(draft: Purchase) {
+    approve("");
     review(new Map());
     setDraft(draft);
     warn("");
@@ -1846,8 +2032,9 @@ export function PurchaseForm({
             );
             return;
           }
-          const receipt = {
+          const receipt: Purchase = {
             ...p,
+            reviewed: undefined,
             lines: p.lines.map(({ sameAsStock, ...line }: DraftLine) =>
               p.source === "manual" && sameAsStock
                 ? {
@@ -1858,6 +2045,12 @@ export function PurchaseForm({
                 : line,
             ),
           };
+          if (approval === signature)
+            receipt.reviewed = {
+              revision: s.revision,
+              candidates: issues.candidates,
+              draft: receiptKey(receipt),
+            };
           if (
             await save(
               (x) => recordPurchase(x, receipt),
@@ -1890,6 +2083,7 @@ export function PurchaseForm({
         <label>
           Receipt ID
           <input
+            readOnly={external && !!(p.original as Purchase)?.receiptRef}
             value={p.receiptRef || ""}
             onChange={(e) => set({ ...p, receiptRef: e.target.value })}
           />
@@ -2483,6 +2677,29 @@ export function PurchaseForm({
         {p.lines.some((l) => l.pending) && (
           <button value="now">Save & process now</button>
         )}
+        {issues.candidates.length > 0 && (
+          <label>
+            <input
+              type="checkbox"
+              checked={approval === signature}
+              onChange={(e) => approve(e.target.checked ? signature : "")}
+            />
+            {issues.rows.length > 0 &&
+              "Separate receipt from " +
+                issues.rows
+                  .map(
+                    (x) =>
+                      x.store + " " + x.date + " " + (x.receiptRef || x.id),
+                  )
+                  .join(", ") +
+                ". "}
+            {issues.mismatch &&
+              "Incomplete or conflicting totals. I checked the line prices and want to use them."}
+          </label>
+        )}
+        <small>
+          Unsaved draft · {p.source === "demo" ? "Sample scan" : p.source}
+        </small>
         <button className="primary">Confirm purchase</button>
         <button type="button" onClick={() => set(fresh())}>
           Clear

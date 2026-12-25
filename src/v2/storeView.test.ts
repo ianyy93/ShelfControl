@@ -173,8 +173,8 @@ it("keeps currencies, sizes and brands separate and compares confirmed counts an
   expect(quote(g, 8.5, 2, "can")).toBe(1);
   expect(quote(g, 10, 1, "kg")).toBe(1);
   expect(quote(g, 2, 1, "bag")).toBeUndefined();
-  expect(advice(g, day, 0.7)).toContain("Good price");
-  expect(advice(g, day, 1.2)).toContain("Wait");
+  expect(advice(g, day, 0.7)).toContain("Below your typical price");
+  expect(advice(g, day, 1.2)).toContain("Above typical");
   expect(advice(g, "2026-07-01", 1)).toContain("90 days");
   expect(
     priceBasis(

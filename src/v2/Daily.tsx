@@ -1,3 +1,4 @@
+import { readiness } from "./domain";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ask } from "./Controls";
@@ -33,7 +34,7 @@ export function Daily(props: Props) {
           toggle(true);
         }}
       >
-        •••
+        Actions
       </button>
       {open &&
         createPortal(
@@ -71,6 +72,7 @@ function Menu({
         <b>{i.name}</b>
         <button onClick={close}>Close</button>
       </div>
+      <small>{readiness({ ...i, batches: shown })}</small>
       {choices.length > 0 ? (
         <small>Choose a batch to use · earliest expiry first</small>
       ) : (

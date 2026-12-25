@@ -99,7 +99,12 @@ export type Purchase = {
   store: string;
   date: string;
   receiptRef?: string;
-  source: "manual" | "gemini" | "assistant";
+  subtotal?: number;
+  tax?: number;
+  discount?: number;
+  total?: number;
+  reviewed?: { draft: string; revision: number; candidates: string[] };
+  source: "manual" | "demo" | "gemini" | "assistant";
   lines: PurchaseLine[];
 };
 export type History = { id: string; date: string; description: string };
@@ -289,6 +294,23 @@ export function defaultPolicy(c: Category): Policy {
 export function usable(b: Batch, on: string) {
   return !b.expires || b.expires >= on;
 }
+export function readiness(i: Item, on = today()) {
+  const expired = i.batches.filter((b) => !usable(b, on)),
+    pending = i.batches.filter((b) => b.pending && usable(b, on));
+  const sum = (bs: Batch[]) =>
+    Number(bs.reduce((a, b) => a + (b.quantity ?? 0), 0).toFixed(6)) +
+    " " +
+    i.unit;
+  const unknown = i.batches.filter((b) => b.quantity === null).length;
+  return [
+    "Ready " + sum(i.batches.filter((b) => !b.pending && usable(b, on))),
+    pending.length && "Prep " + sum(pending),
+    expired.length && "Expired " + sum(expired),
+    unknown && unknown + " unknown · check",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 export function stock(item: Item, on?: string, excludeSoup = false) {
   let qty = 0,
     unknown = 0;
@@ -455,7 +477,9 @@ export function recommendations(s: State, on: string) {
   );
   const waiting = new Set(
     s.items.flatMap((i) =>
-      i.batches.filter((b) => b.pending && usable(b, on)).map((b) => b.pending),
+      i.batches
+        .filter((b) => b.pending && usable(b, on))
+        .flatMap((b) => [i.id, b.pending]),
     ),
   );
   const weekly = Array.from(
@@ -507,7 +531,7 @@ function slug(s: string) {
 }
 export function purchaseFingerprint(p: Purchase) {
   const ref = p.receiptRef?.trim();
-  if (ref) return JSON.stringify([slug(p.store), p.date, ref.toLowerCase()]);
+  if (ref) return JSON.stringify([slug(p.store), ref.toLowerCase()]);
   return JSON.stringify([
     slug(p.store),
     p.date,
@@ -541,14 +565,18 @@ export function validatePurchase(p: Purchase, s: State) {
     p.store.trim() && /^\d{4}-\d{2}-\d{2}$/.test(p.date),
     "Enter a store and purchase date.",
   );
+  const ref = (p.original as Purchase | undefined)?.receiptRef;
+  if (typeof ref === "string" && ref.trim())
+    assert(ref === p.receiptRef, "Preserve the printed receipt reference.");
   assert(p.lines.length, "Add at least one item.");
   assert(
     !s.purchases.some(
       (x) =>
         x.id === p.id ||
         purchaseFingerprint(x) === purchaseFingerprint(p) ||
-        purchaseFingerprint({ ...x, receiptRef: undefined }) ===
-          purchaseFingerprint({ ...p, receiptRef: undefined }),
+        (!((x.receiptRef || "").trim() && (p.receiptRef || "").trim()) &&
+          purchaseFingerprint({ ...x, receiptRef: undefined }) ===
+            purchaseFingerprint({ ...p, receiptRef: undefined })),
     ),
     "Possible duplicate purchase. Review the purchase history before adding it again.",
   );
@@ -645,8 +673,67 @@ export function validatePurchase(p: Purchase, s: State) {
       );
   }
 }
+export function receiptKey(p: Purchase) {
+  return JSON.stringify({ ...p, reviewed: undefined }, (_, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, v[k]]),
+        )
+      : v,
+  );
+}
+export function receiptIssues(s: State, p: Purchase) {
+  const shape = (r: Purchase) =>
+    r.lines
+      .map((l) =>
+        JSON.stringify([
+          slug(l.name),
+          l.purchased,
+          unit(l.purchaseUnit),
+          l.packsPerBag ?? null,
+        ]),
+      )
+      .sort()
+      .join("|");
+  const key = shape(p);
+  const rows = s.purchases.filter(
+    (x) =>
+      slug(x.store) === slug(p.store) &&
+      Math.abs(Date.parse(x.date) - Date.parse(p.date)) <= 7 * 86400000 &&
+      shape(x) === key,
+  );
+  const sum = p.lines.reduce((n, l) => n + (l.totalPrice ?? 0), 0);
+  const missing = p.lines.some((l) => l.totalPrice === undefined);
+  const mismatch =
+    [p.tax, p.discount, p.total, p.subtotal].some((x) => x !== undefined) &&
+    (missing ||
+      new Set(p.lines.map((l) => l.currency)).size > 1 ||
+      (p.subtotal !== undefined && Math.abs(sum - p.subtotal) > 0.005) ||
+      p.total === undefined ||
+      Math.abs(sum + (p.tax ?? 0) - (p.discount ?? 0) - p.total) > 0.005);
+  return {
+    rows,
+    mismatch,
+    candidates: [...rows.map((x) => x.id), ...(mismatch ? ["!totals"] : [])],
+  };
+}
 export function recordPurchase(s: State, p: Purchase): State {
   validatePurchase(p, s);
+  for (const v of [p.total, p.subtotal, p.tax, p.discount])
+    assert(
+      v === undefined || (Number.isFinite(v) && v >= 0),
+      "Invalid receipt amounts",
+    );
+  const { candidates } = receiptIssues(s, p);
+  if (candidates.length)
+    assert(
+      p.reviewed?.revision === s.revision &&
+        p.reviewed.draft === receiptKey(p) &&
+        JSON.stringify(p.reviewed.candidates) === JSON.stringify(candidates),
+      "Review possible duplicate or receipt totals before saving.",
+    );
   const out = structuredClone(s);
   for (const l of p.lines) {
     let item = out.items.find((i) => i.id === l.itemId);
@@ -783,7 +870,13 @@ export function recordPurchase(s: State, p: Purchase): State {
   out.history.push({
     id: p.id,
     date: p.date,
-    description: "Recorded " + p.lines.length + " item(s) from " + p.store,
+    description:
+      "Recorded " +
+      p.lines.length +
+      " item(s) from " +
+      p.store +
+      (p.source === "demo" ? " · sample" : "") +
+      (candidates.length ? " · reviewed " + candidates.join(", ") : ""),
   });
   out.revision++;
   return out;
@@ -793,6 +886,7 @@ export function changeBatch(
   itemId: string,
   batchId: string,
   op:
+    | { kind: "discard" }
     | { kind: "consume"; quantity: number | null }
     | {
         kind: "split";
@@ -802,7 +896,7 @@ export function changeBatch(
         newId: string;
       }
     | { kind: "move"; location: string }
-    | { kind: "resolve"; quantity: number; unit: string },
+    | { kind: "resolve"; adjust?: number; quantity: number; unit: string },
 ): State {
   const out = structuredClone(s),
     i = out.items.find((i) => i.id === itemId);
@@ -824,7 +918,9 @@ export function changeBatch(
     const n = convert(op.quantity, op.unit, i.unit);
     if (line?.totalPrice !== undefined && n) b.cost = line.totalPrice / n;
   }
+  if (op.kind === "discard") i.batches = i.batches.filter((x) => x.id !== b.id);
   if (op.kind === "consume") {
+    assert(usable(b, today()), "Expired batch. Discard separately.");
     assert(
       !b.pending && b.quantity !== null,
       "Resolve or prepare this batch first.",
@@ -886,6 +982,18 @@ export function changeBatch(
       b.quantity === null && n !== null && positive(n),
       "Choose a positive quantity in the item's unit.",
     );
+    if (op.adjust !== undefined) {
+      const q = convert(n, i.unit, i.shoppingUnit || i.unit);
+      assert(
+        q !== null &&
+          op.adjust > 0 &&
+          op.adjust === Math.min(i.shopping, q) &&
+          (!i.requestedCode || i.requestedCode === b.code),
+        "Shopping list changed. Review again.",
+      );
+      i.shopping -= op.adjust;
+      if (!i.shopping) delete i.requestedCode;
+    }
     b.quantity = n;
   }
   out.revision++;
@@ -893,7 +1001,12 @@ export function changeBatch(
     id: id(),
     date: today(),
     description: [
-      op.kind,
+      op.kind === "resolve" && op.adjust
+        ? "Resolved · shopping reduced by " +
+          op.adjust +
+          " " +
+          (i.shoppingUnit || i.unit)
+        : op.kind,
       i.name,
       b.label,
       "quantity" in op ? (op.quantity ?? "all") : "",
@@ -1033,6 +1146,8 @@ export function assistant(raw: string, s: State): Purchase {
   );
   const draft: Purchase = {
     ...p,
+    reviewed: undefined,
+    original: p,
     source: "assistant",
     lines: p.lines.map((l: PurchaseLine) => {
       assert(
@@ -1252,6 +1367,7 @@ export function processStock(
       waste < used,
     "Check input and waste",
   );
+  assert(usable(b, today()), "Expired batch. Discard separately.");
   const total = outputs.reduce((n, x) => n + x.quantity, 0);
   assert(
     positive(total) &&
@@ -1265,6 +1381,23 @@ export function processStock(
     "Check yield, locations and expiry",
   );
   const equivalent = convert(total, t.unit, i.unit);
+  if (
+    equivalent === null &&
+    [...groups.Count, ...groups.Packaging].includes(unit(t.unit))
+  ) {
+    assert(
+      outputs.every((x) => Number.isSafeInteger(x.quantity)) && total <= 500,
+      "Check yield: " +
+        (used - waste) +
+        " " +
+        i.unit +
+        " → " +
+        total +
+        " " +
+        t.unit +
+        ". Use whole counts, at most 500 per run.",
+    );
+  }
   if (
     i === t ||
     (equivalent !== null &&

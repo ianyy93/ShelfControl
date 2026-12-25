@@ -251,7 +251,7 @@ export function advice(
     100 * (amount / a.typical - 1) + Math.sign(amount - a.typical) * 1e-9,
   );
   if (diff <= -10)
-    return "Good price · " + -diff + "% below typical. Buy if needed.";
-  if (diff >= 10) return "Above typical by " + diff + "%. Wait if you can.";
-  return "Near the typical price. Buy if needed.";
+    return "Below your typical price · " + -diff + "% below typical.";
+  if (diff >= 10) return "Above typical by " + diff + "%.";
+  return "Near the typical price.";
 }

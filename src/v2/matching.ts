@@ -154,19 +154,5 @@ export function confirmation(
   store: string,
   external: boolean,
 ) {
-  return JSON.stringify([
-    store,
-    external
-      ? l
-      : [
-          l.name,
-          l.itemId,
-          l.category,
-          l.inventoryUnit,
-          l.retail,
-          l.code,
-          l.variant,
-          l.alias,
-        ],
-  ]);
+  return JSON.stringify([store, external, l]);
 }

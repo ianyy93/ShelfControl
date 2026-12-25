@@ -45,6 +45,11 @@ export async function scan(
   return {
     id: id(),
     source: "gemini",
+    receiptRef: data.receiptRef,
+    subtotal: data.subtotal,
+    total: data.total,
+    tax: data.tax,
+    discount: data.discount,
     store: data.store || "",
     date: data.dateBought || "",
     original: data,

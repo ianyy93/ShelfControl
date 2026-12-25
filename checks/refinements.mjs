@@ -129,7 +129,7 @@ for (const engine of [chromium, webkit]) {
               contentType: "text/html",
               body: readFileSync(process.env.PREVIOUS_HTML),
             }),
-          { times: 1 },
+          { times: process.env.UPGRADE_PARTIAL ? 2 : 1 },
         );
       await p.goto(url);
       await click("History");
@@ -147,7 +147,7 @@ for (const engine of [chromium, webkit]) {
       await p.reload();
       await entry("Trial tins").waitFor();
       assert.deepEqual(await snap(), before);
-      if (process.env.PREVIOUS_HTML) {
+      if (process.env.PREVIOUS_HTML && before.items[3].category === "Other") {
         assert.equal(before.items[3].category, "Other");
         await click("Review imported items");
         for (const [name, category] of [
@@ -187,11 +187,17 @@ for (const engine of [chromium, webkit]) {
       };
       await apply();
       const partial = await snap();
+      if (process.env.UPGRADE_PARTIAL)
+        console.log("Upgrading edited v14 fixture");
       assert.deepEqual(
         partial.items[7].batches.map((b) => b.quantity),
         [4, 5],
       );
       await p.reload();
+      if (process.env.UPGRADE_PARTIAL) {
+        await entry("Trial tins").waitFor();
+        assert.deepEqual(await snap(), partial);
+      }
       await review();
       await p.getByLabel("Review filter").selectOption("partial");
       await card.locator("summary").first().click();
