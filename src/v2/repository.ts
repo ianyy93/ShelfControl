@@ -135,6 +135,10 @@ export async function request(
   }
 }
 function command(s: State, next: State) {
+  if (JSON.stringify(s.targets) !== JSON.stringify(next.targets)) {
+    const target = next.targets!.at(-1)!;
+    return { kind: "target", target };
+  }
   if (next.purchases.length > s.purchases.length)
     return { kind: "purchase", receipt: next.purchases.at(-1) };
   if ((next.events?.length || 0) > (s.events?.length || 0)) {
@@ -197,6 +201,7 @@ function command(s: State, next: State) {
     shoppingUnit,
     requestedCode,
     consume,
+    prep,
     mealsPerUnit,
   } = item;
   return {
@@ -212,6 +217,7 @@ function command(s: State, next: State) {
       shoppingUnit,
       requestedCode,
       consume,
+      prep,
       mealsPerUnit,
     },
   };

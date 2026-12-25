@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   categories,
+  targetEdit,
+  type Target,
   changeBatch,
   processStock,
   recordPurchase,
@@ -105,6 +107,7 @@ const fields = {
   shoppingUnit: name.optional(),
   requestedCode: text.optional(),
   consume: consume.optional(),
+  prep: key.nullable().optional(),
   mealsPerUnit: amount.optional(),
 };
 const meta = z
@@ -119,6 +122,21 @@ const meta = z
   })
   .strict();
 const command = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("target"),
+      target: z
+        .object({
+          category,
+          mode: z.enum(["stock", "meals", "off"]),
+          quantity: amount,
+          unit: name.optional(),
+          rate: positive.optional(),
+          except: z.array(key).max(1000),
+        })
+        .strict(),
+    })
+    .strict(),
   z.object({ kind: z.literal("purchase"), receipt }).strict(),
   z
     .object({ kind: z.literal("batch"), item: key, batch: key, op: operation })
@@ -176,6 +194,9 @@ export function execute(s: State, raw: unknown): State {
   const c = command.parse(raw);
   let result: State;
   switch (c.kind) {
+    case "target":
+      result = targetEdit(c.target as Target)(s);
+      break;
     case "purchase": {
       for (const l of c.receipt.lines) {
         assert(!s.purchases.some((p) => p.lines.some((x) => x.id === l.id)));
@@ -241,6 +262,11 @@ export function execute(s: State, raw: unknown): State {
     default: {
       const f = c.fields;
       validateAction(f.consume, f.unit);
+      if (f.prep)
+        assert(
+          f.prep === c.item || s.items.some((i) => i.id === f.prep),
+          "Check preparation output",
+        );
       assert(knownUnit(f.unit), "Review legacy unit");
       if (f.requestedCode)
         assert(
@@ -278,6 +304,7 @@ export function execute(s: State, raw: unknown): State {
                 !s.products?.some((p) => p.itemId === i.id),
             );
           Object.assign(i, {
+            prep: undefined,
             consume: undefined,
             requestedCode: undefined,
             shoppingUnit: undefined,

@@ -224,6 +224,7 @@ sample.items.push(
   item("loin", "Whole pork loin", "Meat & Seafood", "kg", [], "manual"),
   item("wagyu", "Wagyu", "Meat & Seafood", "g", [], "manual"),
 );
+sample.items.find((i) => i.id === "loin")!.prep = "chops";
 export const market: Purchase = {
   id: "market",
   date: sampleReceipt.date,

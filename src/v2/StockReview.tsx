@@ -29,9 +29,14 @@ function Editor({
   chosen: boolean;
 }) {
   const { item: i, plan, source } = row;
-  const [u, setUnit] = useState(plan?.unit || i.unit);
-  const [category, setCategory] = useState(plan?.category || i.category);
-  const [selected, select] = useState(i.batches.map(() => true));
+  const partial = row.approved.length > 0;
+  const [u, setUnit] = useState(partial ? i.unit : plan?.unit || i.unit);
+  const [category, setCategory] = useState(
+    partial ? i.category : plan?.category || i.category,
+  );
+  const [selected, select] = useState(
+    i.batches.map((b) => !row.approved.includes(b.id)),
+  );
   const initial = (target: string) =>
     i.batches.map((_, k) =>
       String(
@@ -76,6 +81,7 @@ function Editor({
         <label>
           Category after
           <select
+            disabled={partial}
             value={category}
             onChange={(e) => {
               onPick();
@@ -90,6 +96,7 @@ function Editor({
         <label>
           Stock unit after
           <UnitSelect
+            disabled={partial}
             value={u}
             onChange={(e) => {
               onPick();
@@ -101,6 +108,12 @@ function Editor({
         </label>
       </div>
       {i.batches.map((b, k) => {
+        if (row.approved.includes(b.id))
+          return (
+            <p key={b.id}>
+              ✓ Batch {k + 1} · {b.location} · {b.quantity} {i.unit} · Reviewed
+            </p>
+          );
         const e = source.inventoryEntries[k],
           v = printed(e, u);
         return (
@@ -230,11 +243,13 @@ function Editor({
   );
 }
 function Entry({
+  hidden,
   row,
   chosen,
   onPick,
 }: {
   row: ReviewRow;
+  hidden: boolean;
   key?: string;
   chosen: boolean;
   onPick: (c?: Change) => void;
@@ -242,6 +257,7 @@ function Entry({
   const [loaded, load] = useState(false);
   return (
     <details
+      hidden={hidden}
       onToggle={(e) => {
         if (e.currentTarget.open) load(true);
       }}
@@ -250,6 +266,12 @@ function Entry({
         {row.item.name}
         <small>
           {chosen ? "Selected · " : ""}
+          {row.approved.length > 0 &&
+            !row.blocked &&
+            row.approved.length +
+              " of " +
+              row.item.batches.length +
+              " reviewed · "}
           {row.blocked ||
             (row.plan
               ? "Proposal · " + row.plan.unit
@@ -259,6 +281,12 @@ function Entry({
       {loaded && (
         <>
           {row.issues.length > 0 && <p>{row.issues.join(" · ")}</p>}
+          {row.source.category?.toLowerCase() === "frozen" && (
+            <small>
+              Check the category. Frozen Breakfast and Frozen Entrées are
+              separate. Raw ingredients keep their food category.
+            </small>
+          )}
           {!row.blocked && <Editor row={row} onPick={onPick} chosen={chosen} />}
           <details>
             <summary>Original evidence</summary>
@@ -298,14 +326,27 @@ function Workspace({ s, save }: Props) {
       say("Invalid proposal. No changes made.");
     }
   }
-  const list = rows
-    .filter((r) => r.item.name.toLowerCase().includes(query.toLowerCase()))
-    .sort(
-      (a, b) =>
-        Number(!!a.blocked) - Number(!!b.blocked) ||
-        Number(plans.has(b.item.id)) - Number(plans.has(a.item.id)) ||
-        Number(!!b.issues.length) - Number(!!a.issues.length),
-    );
+  const [filter, show] = useState("all");
+  const status = (r: ReviewRow) => {
+    if (r.complete) return "complete";
+    if (r.blocked) return "locked";
+    if (r.approved.length) return "partial";
+    const plan = plans.get(r.item.id);
+    const u = plan?.unit ?? r.item.unit;
+    return (plan || !r.issues.length) &&
+      r.item.batches.every(
+        (_, k) => suggest(r, k, u, plan?.batches[k] ?? "contents") !== null,
+      )
+      ? "suggested"
+      : "check";
+  };
+  const counts = rows.map(status);
+  const list = [...rows].sort(
+    (a, b) =>
+      Number(!!a.blocked) - Number(!!b.blocked) ||
+      Number(plans.has(b.item.id)) - Number(plans.has(a.item.id)) ||
+      Number(!!b.issues.length) - Number(!!a.issues.length),
+  );
   return (
     <>
       <p>
@@ -342,6 +383,30 @@ function Workspace({ s, save }: Props) {
         </button>
       </details>
       <p role="status">{note}</p>
+      <small>
+        {rows.filter((r) => !r.blocked).length} pending ·{" "}
+        {counts.filter((x) => x === "complete").length} complete ·{" "}
+        {counts.filter((x) => x === "locked").length} locked
+      </small>
+      <label>
+        Review filter
+        <select value={filter} onChange={(e) => show(e.target.value)}>
+          {Object.entries({
+            all: "All items",
+            partial: "Resume partial",
+            check: "Needs checking",
+            suggested: "Amounts suggested",
+            complete: "Complete",
+            locked: "Locked or skipped",
+          }).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v} (
+              {k === "all" ? rows.length : counts.filter((x) => x === k).length}
+              )
+            </option>
+          ))}
+        </select>
+      </label>
       <input
         type="search"
         aria-label="Find imported item"
@@ -379,7 +444,7 @@ function Workspace({ s, save }: Props) {
               await ask(
                 "Update " +
                   changes.length +
-                  " checked items in this private copy? Skipped batches stay unchanged. Reviewed items are locked against repeat imports.",
+                  " checked items in this private copy? Skipped batches stay unchanged. Reviewed batches are locked. You can resume skipped batches in the same unit.",
                 "Apply checked changes",
               )
             )
@@ -403,7 +468,11 @@ function Workspace({ s, save }: Props) {
       </div>
       {list.map((r) => (
         <Entry
-          key={generation + r.item.id}
+          hidden={
+            (filter !== "all" && filter !== status(r)) ||
+            !r.item.name.toLowerCase().includes(query.toLowerCase())
+          }
+          key={generation + r.item.id + ":" + r.approved.length}
           row={{ ...r, plan: plans.get(r.item.id) }}
           chosen={picked.has(r.item.id)}
           onPick={(v) => {

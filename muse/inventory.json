@@ -1,0 +1,169 @@
+{
+  "format": "shelfcontrol-legacy-inventory",
+  "version": 1,
+  "items": [
+    {
+      "name": "Sesame noodles",
+      "category": "Noodles & Dry Staples",
+      "inventoryQuantity": 3,
+      "inventoryEntries": [
+        {
+          "quantity": 3,
+          "amount": 1,
+          "unit": "pack",
+          "location": "Shelf",
+          "brand": "Pebble"
+        }
+      ]
+    },
+    {
+      "name": "Ginger noodles",
+      "category": "Noodles & Dry Staples",
+      "inventoryQuantity": 2,
+      "inventoryEntries": [
+        {
+          "quantity": 2,
+          "amount": 1,
+          "unit": "pack",
+          "location": "Shelf"
+        }
+      ]
+    },
+    {
+      "name": "Long grain rice",
+      "category": "Noodles & Dry Staples",
+      "inventoryQuantity": 1,
+      "inventoryEntries": [
+        {
+          "quantity": 1,
+          "amount": 1,
+          "unit": "kg",
+          "location": "Shelf"
+        }
+      ]
+    },
+    {
+      "name": "Waffle rounds",
+      "category": "Frozen Breakfast",
+      "inventoryQuantity": 4,
+      "inventoryEntries": [
+        {
+          "quantity": 4,
+          "amount": 1,
+          "unit": "pcs",
+          "location": "Freezer"
+        }
+      ]
+    },
+    {
+      "name": "Oat cups",
+      "category": "Breakfast",
+      "inventoryQuantity": 2,
+      "inventoryEntries": [
+        {
+          "quantity": 2,
+          "amount": 1,
+          "unit": "pcs",
+          "location": "Shelf"
+        }
+      ]
+    },
+    {
+      "name": "Dumpling dinner",
+      "category": "Frozen Entrées & Prepared Meals",
+      "inventoryQuantity": 2,
+      "inventoryEntries": [
+        {
+          "quantity": 2,
+          "amount": 1,
+          "unit": "pack",
+          "location": "Freezer"
+        }
+      ]
+    },
+    {
+      "name": "Soup bones",
+      "category": "Meat & Seafood",
+      "inventoryQuantity": 1,
+      "inventoryEntries": [
+        {
+          "quantity": 1,
+          "amount": 1.2,
+          "unit": "kg",
+          "location": "Freezer",
+          "tags": [
+            "soup"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Trial tins",
+      "category": "Canned & Preserved Foods",
+      "inventoryQuantity": 10,
+      "inventoryEntries": [
+        {
+          "quantity": 5,
+          "amount": 1,
+          "unit": "can",
+          "location": "Pantry",
+          "packageSize": 425,
+          "packageUnit": "g",
+          "brand": "Bay",
+          "isOpened": true
+        },
+        {
+          "quantity": 5,
+          "amount": 1,
+          "unit": "can",
+          "location": "Shelf",
+          "packageSize": 180,
+          "packageUnit": "g",
+          "brand": "Hill"
+        }
+      ],
+      "priceHistory": [
+        {
+          "price": 5,
+          "quantity": 2,
+          "unitStr": "can",
+          "date": "2025-01-01",
+          "store": "Test mart"
+        }
+      ]
+    },
+    {
+      "name": "Expired jar",
+      "category": "Other",
+      "inventoryQuantity": 1,
+      "inventoryEntries": [
+        {
+          "quantity": 1,
+          "amount": 1,
+          "unit": "jar",
+          "location": "Shelf",
+          "expiryDate": "2020-01-01"
+        }
+      ]
+    },
+    {
+      "name": "Empty jar",
+      "category": "Other",
+      "inventoryQuantity": 0,
+      "inventoryEntries": []
+    },
+    {
+      "name": "Check frozen",
+      "category": "Frozen",
+      "inventoryQuantity": 1,
+      "inventoryEntries": [
+        {
+          "quantity": 1,
+          "amount": 1,
+          "unit": "box",
+          "location": "Freezer"
+        }
+      ]
+    }
+  ]
+}

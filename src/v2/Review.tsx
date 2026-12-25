@@ -1,3 +1,7 @@
+import { Daily } from "./Daily";
+import { Targets, SharedGoal } from "./Targets";
+import { participates } from "./domain";
+import { PrepSetting } from "./PrepChoice";
 import { StockReview } from "./StockReview";
 import { candidates, confirmation } from "./matching";
 import { Fragment, type ReactNode } from "react";
@@ -400,7 +404,15 @@ export default function Review({
             }}
           />
         ) : tab === 1 ? (
-          <Inventory s={s} save={save} />
+          <Inventory
+            s={s}
+            save={save}
+            purchase={(id) => {
+              choosePurchase(id);
+              go(2);
+              scrollTo(0, 0);
+            }}
+          />
         ) : tab === 2 ? (
           <PurchaseForm
             initialItem={buy}
@@ -846,6 +858,10 @@ function Shopping({
       </details>
       <div className="group">
         <h2>Suggestions</h2>
+        <Targets s={s} save={save} />
+        {r.shared.map((goal) => (
+          <SharedGoal key={goal.target.category} goal={goal} add={add} />
+        ))}
         {r.weekly.map((w) => (
           <section key={w.category}>
             <b>{w.category}</b>
@@ -925,16 +941,19 @@ const suggestionNames = {
 } satisfies Record<Item["policy"], string>;
 
 function SuggestionSettings({
+  shared,
   item,
   save,
 }: {
   key?: string;
+  shared?: "stock" | "meals" | "off";
   item: Item;
   save: Save;
 }) {
   const [policy, setPolicy] = useState(item.policy);
   const weekly = policy === "weekly";
   const manual = policy === "manual";
+  const estimates = weekly || shared === "meals";
   return (
     <form
       className="suggestion-settings"
@@ -946,7 +965,7 @@ function SuggestionSettings({
             x.policy = policy;
             // Inactive settings stay on the item for a later switch back.
             if (!manual) x.reserve = +val(f, "reserve");
-            if (weekly)
+            if (estimates)
               x.mealsPerUnit = val(f, "rate") ? +val(f, "rate") : undefined;
           }),
         );
@@ -967,7 +986,9 @@ function SuggestionSettings({
         </select>
       </label>
       <small aria-live="polite">
-        {weekly ? (
+        {shared ? (
+          "This item contributes to a shared target. Its personal minimum is paused. Uncheck it under Shopping → Category targets to use its own minimum."
+        ) : weekly ? (
           <>
             Meal coverage combines weekly items across the {item.category}{" "}
             category. Batch estimates override the per-unit estimate. Without
@@ -981,7 +1002,7 @@ function SuggestionSettings({
         )}
         {!manual && " You decide what goes on the list."}
       </small>
-      <label hidden={!weekly}>
+      <label hidden={!estimates}>
         Estimated meals per {item.unit} (optional)
         <input
           name="rate"
@@ -989,7 +1010,7 @@ function SuggestionSettings({
           min="0"
           max="100000000"
           step="any"
-          disabled={!weekly}
+          disabled={!estimates}
           defaultValue={item.mealsPerUnit}
         />
       </label>
@@ -1052,7 +1073,11 @@ function StockEntry({ children }: { children: ReactNode[] }) {
     </details>
   );
 }
-function Inventory({ s, save }: Props) {
+function Inventory({
+  s,
+  save,
+  purchase,
+}: Props & { purchase: (id: string) => void }) {
   const [cat, C] = useState(""),
     [loc, L] = useState(""),
     [group, G] = useState<Group>(() =>
@@ -1299,8 +1324,12 @@ function Inventory({ s, save }: Props) {
                       {quick.text.replace("Use ", "Use now · ")}
                     </button>
                   )}
+                  <Daily i={i} shown={shown} purchase={purchase} save={save} />
                   <small>
-                    {i.category} · {suggestionNames[i.policy]}
+                    {i.category} ·{" "}
+                    {s.targets?.some((t) => participates(i, t))
+                      ? "Category target"
+                      : suggestionNames[i.policy]}
                   </small>
                 </summary>
                 <Prices item={i} s={s} />
@@ -1560,10 +1589,51 @@ function Inventory({ s, save }: Props) {
                   {!knownUnit(i.unit) && (
                     <strong>Review legacy unit · {i.unit}</strong>
                   )}
-                  <Setting i={i} save={save} />
+                  <details>
+                    <summary>Category · {i.category}</summary>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const category = val(
+                          new FormData(e.currentTarget),
+                          "category",
+                        ) as Item["category"];
+                        save(
+                          editItem(i.id, "Changed category", (x) => {
+                            if (
+                              x.category !== i.category ||
+                              !categories.includes(category)
+                            )
+                              throw Error("Check the category again");
+                            x.category = category;
+                          }),
+                          "Category saved",
+                        );
+                      }}
+                    >
+                      <label>
+                        Item category
+                        <select name="category" defaultValue={i.category}>
+                          {categories.map((c) => (
+                            <option key={c}>{c}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <small>
+                        Choose Frozen Breakfast for frozen morning meals,
+                        Breakfast for other breakfast foods. Raw ingredients
+                        keep their food category. Changing category changes
+                        which goal can count this item.
+                      </small>
+                      <button>Save category</button>
+                    </form>
+                  </details>
+                  <Setting s={s} i={i} save={save} />
+                  <PrepSetting s={s} i={i} save={save} />
                 </div>
                 <Units {...{ s, save, i }} />
                 <SuggestionSettings
+                  shared={s.targets?.find((t) => participates(i, t))?.mode}
                   key={JSON.stringify([
                     i.unit,
                     i.policy,
@@ -1837,6 +1907,20 @@ export function PurchaseForm({
             external || !existing || l.code ? candidates(s, p.store, l) : [];
           const pack =
             p.source === "manual" && unit(l.inventoryUnit) === "pack";
+          const last =
+            p.source === "manual" &&
+            existing &&
+            [...s.purchases]
+              .reverse()
+              .flatMap((p) => p.lines)
+              .find(
+                (x) =>
+                  x.itemId === existing.id &&
+                  x.inventoryUnit === existing.unit &&
+                  x.inventoryQuantity !== null &&
+                  (!l.code || l.code === x.code) &&
+                  (!l.retail || retailKey(l.retail) === retailKey(x.retail)),
+              );
           const related = p.lines.filter((row) => row.itemId === l.itemId);
           const bags = pack && !l.sameAsStock && l.purchaseUnit === "bag";
           const chooseSize = (n?: number) =>
@@ -2026,10 +2110,32 @@ export function PurchaseForm({
                       onChange={(consume) => patch({ consume })}
                     />
                   )}
+                  {last && l.inventoryQuantity === null && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patch({
+                          sameAsStock: false,
+                          inventoryUnit: last.inventoryUnit,
+                          inventoryQuantity: last.inventoryQuantity,
+                          purchased: last.purchased,
+                          purchaseUnit: last.purchaseUnit,
+                          packsPerBag: last.packsPerBag,
+                          code: last.code,
+                          variant: last.variant,
+                          retail: last.retail,
+                        })
+                      }
+                    >
+                      Repeat quantity · {last.purchased} {last.purchaseUnit} →{" "}
+                      {last.inventoryQuantity} {last.inventoryUnit}{" "}
+                      {last.variant} {retailText(last.retail)}
+                    </button>
+                  )}
                   {pack && (
                     <div style={{ width: "100%" }}>
                       <small>Buying multipacks? Choose a bag size.</small>
-                      {bagSizes(s, l.itemId).map((n) => (
+                      {bagSizes(s, l.itemId, l.code).map((n) => (
                         <button
                           key={n}
                           type="button"

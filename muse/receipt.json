@@ -1,0 +1,33 @@
+{
+  "id": "fixture-trip-14",
+  "date": "2026-01-05",
+  "store": "Test mart",
+  "lines": [
+    {
+      "name": "Sesame noodles",
+      "alias": "SES NDL 03",
+      "purchased": 1,
+      "purchaseUnit": "bag",
+      "packsPerBag": 3,
+      "inventoryQuantity": 3,
+      "inventoryUnit": "pack",
+      "code": "036000291452",
+      "variant": "Pebble original trio",
+      "retail": {
+        "brand": "Pebble"
+      },
+      "currency": "CAD",
+      "totalPrice": 6
+    },
+    {
+      "name": "Ginger noodls",
+      "purchased": 1,
+      "purchaseUnit": "bag",
+      "inventoryUnit": "pack",
+      "inventoryQuantity": null,
+      "uncertain": true,
+      "currency": "CAD",
+      "totalPrice": 4.5
+    }
+  ]
+}

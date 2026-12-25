@@ -48,6 +48,8 @@ export type ReviewRow = {
   source: Original;
   issues: string[];
   blocked: string;
+  approved: string[];
+  complete: boolean;
   plan?: Plan;
 };
 function requireValid(value: unknown): asserts value {
@@ -89,20 +91,36 @@ export function reviewRows(s: State): ReviewRow[] {
     .map((item) => {
       const source = item.legacy as Original;
       const { item: before, issues } = originalRow(source);
+      const progress = s.stockReviews?.[item.id];
+      const approved = progress?.approved ?? [];
       const edited =
-        baseline(before) !== baseline(item) ||
-        s.events?.some((e) => e.itemId === item.id);
-      const applied = s.history.some((h) => h.id === "review:" + item.id);
-      const blocked = applied
-        ? "Reviewed previously"
-        : edited
-          ? "Changed since import · skipped"
-          : source.unprocessedQuantity
-            ? "Unprocessed stock · check separately"
-            : !item.batches.length
-              ? "No imported batches to adjust"
-              : "";
-      return { item, source, issues, blocked };
+        (progress
+          ? progress.baseline !== canonical(item)
+          : baseline(before) !== baseline(item)) ||
+        s.events?.some(
+          (e) =>
+            e.itemId === item.id ||
+            e.source === item.id ||
+            e.target === item.id,
+        );
+      const legacyLock =
+        !progress && s.history.some((h) => h.id === "review:" + item.id);
+      const complete =
+        !!progress &&
+        item.batches.length > 0 &&
+        item.batches.every((b) => approved.includes(b.id));
+      const blocked = legacyLock
+        ? "Reviewed previously · older review has no batch markers. Kept locked."
+        : complete
+          ? "Reviewed previously · complete"
+          : edited
+            ? "Changed since import · skipped"
+            : source.unprocessedQuantity
+              ? "Unprocessed stock · check separately"
+              : !item.batches.length
+                ? "No imported batches to adjust"
+                : "";
+      return { item, source, issues, blocked, approved, complete };
     });
 }
 // Compare the full saved allowlist. A v10/v11 copy cannot verify later optional fields.
@@ -280,6 +298,15 @@ export function applyReview(
         selected.some(Boolean) &&
         selected.every((x) => typeof x === "boolean"),
     );
+    if (
+      row.approved.length &&
+      (category !== i.category ||
+        u !== i.unit ||
+        i.batches.some((b, k) => selected[k] && row.approved.includes(b.id)))
+    )
+      throw Error(
+        "Previously reviewed batches and their unit cannot be changed here.",
+      );
     if (u !== i.unit && !selected.every(Boolean))
       throw Error("Review every batch before changing the item unit.");
     const details: string[] = [];
@@ -309,7 +336,7 @@ export function applyReview(
       checkRetail(b.retail);
     });
     out.history.push({
-      id: "review:" + id,
+      id: "review:" + id + (row.approved.length ? ":" + s.revision : ""),
       date: today(),
       description:
         "Stock review · " +
@@ -323,6 +350,11 @@ export function applyReview(
     });
     i.unit = u;
     i.category = category;
+    const approved = [
+      ...row.approved,
+      ...i.batches.filter((_, k) => selected[k]).map((b) => b.id),
+    ];
+    (out.stockReviews ??= {})[i.id] = { approved, baseline: canonical(i) };
   }
   out.revision++;
   return out;

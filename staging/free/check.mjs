@@ -364,6 +364,30 @@ try {
     "PASS large concurrent replay",
     raced.map((r) => r.prep),
   );
+  const target = {
+    category: "Frozen Breakfast",
+    mode: "meals",
+    quantity: 5,
+    unit: "pcs",
+    rate: 0.5,
+    except: [],
+  };
+  const goal = {
+    action: "commit",
+    revision: 11,
+    key: "goal-budget",
+    command: { kind: "target", target },
+  };
+  const savedGoal = await budgetCall(goal);
+  assert(savedGoal.prep <= 50 && savedGoal.maxWrite <= 17);
+  assert.equal((await budgetCall(goal)).json.revision, 12);
+  const afterGoal = (await budgetCall({ action: "read" })).json;
+  assert.deepEqual(afterGoal.targets, [target]);
+  assert.equal(afterGoal.history.length, 6503);
+  console.log(
+    "PASS shared meal target persistence and replay under D1 budget",
+    savedGoal.prep,
+  );
   for (const [path, value] of [
     ["lists/legacy", { members: ["tester1"] }],
     [

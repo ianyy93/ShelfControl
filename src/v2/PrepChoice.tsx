@@ -3,6 +3,7 @@ import { UnitSelect } from "./Controls";
 import {
   categories,
   defaultPolicy,
+  editItem,
   id,
   normal,
   suggestAction,
@@ -13,24 +14,70 @@ import {
 } from "./domain";
 
 type Source = Pick<Item, "id" | "name" | "unit" | "category">;
-// Only completed processing events teach a shortcut. Never reuse a yield.
 export function suggestion(s: State, source: Source) {
-  const events = s.events ?? [];
-  for (let j = events.length - 1; j >= 0; j--) {
-    const e = events[j];
-    if (e.source === source.id && Array.isArray(e.made))
-      return s.items.find((i) => i.id === e.target && i.id !== source.id);
+  const preference = s.items.find((i) => i.id === source.id)?.prep;
+  if (preference !== undefined) return s.items.find((i) => i.id === preference);
+  for (const e of [...(s.events ?? [])].reverse()) {
+    if (e.source === source.id && Array.isArray(e.made) && e.made.length)
+      return s.items.find((i) => i.id === e.target);
   }
-  if (
-    source.category === "Meat & Seafood" &&
-    /^(whole )?pork loin$/.test(normal(source.name))
-  )
-    return s.items.find(
-      (i) =>
-        i.category === source.category &&
-        normal(i.name) === "pork chops" &&
-        i.unit === "pcs",
-    );
+}
+export function PrepSetting({
+  s,
+  i,
+  save,
+}: {
+  s: State;
+  i: Item;
+  save: (edit: Edit, msg?: string) => Promise<boolean>;
+}) {
+  const [value, set] = useState(i.prep);
+  const selected = s.items.find((x) => x.id === i.prep);
+  return (
+    <details>
+      <summary>
+        Prep shortcut ·{" "}
+        {i.prep === null
+          ? "No prep"
+          : i.prep === i.id
+            ? "Repack"
+            : selected?.name || "Learn from processing"}
+      </summary>
+      <small>
+        Only a suggestion. Yield and pack sizes are always confirmed separately.
+      </small>
+      <button type="button" onClick={() => set(undefined)}>
+        Learn from processing
+      </button>
+      <button type="button" onClick={() => set(null)}>
+        No prep
+      </button>
+      <PrepChoice
+        s={s}
+        save={save}
+        source={i}
+        value={value ?? undefined}
+        choose={set}
+      />
+      <button
+        onClick={() =>
+          save(
+            editItem(i.id, "Updated prep shortcut", (x) => {
+              x.prep = value;
+            }),
+            "Prep shortcut saved",
+          )
+        }
+      >
+        Save shortcut ·{" "}
+        {value === undefined
+          ? "Learn"
+          : value === null
+            ? "No prep"
+            : s.items.find((x) => x.id === value)?.name}
+      </button>
+    </details>
+  );
 }
 export function PrepChoice({
   s,
@@ -53,6 +100,7 @@ export function PrepChoice({
     [unit, setUnit] = useState(""),
     [category, setCategory] = useState(source.category);
   const suggested = suggestion(s, source);
+  const skip = s.items.find((i) => i.id === source.id)?.prep === null;
   const selected =
     value === source.id ? source : s.items.find((i) => i.id === value);
   const finish = (target?: string) => {
@@ -104,7 +152,7 @@ export function PrepChoice({
           {purchase ? "Prepare" : "Output"} · {selected.name} ({selected.unit})
         </strong>
       )}
-      {suggested && value !== suggested.id && (
+      {suggested && suggested.id !== source.id && value !== suggested.id && (
         <button type="button" onClick={() => finish(suggested.id)}>
           Make {suggested.name}
         </button>
@@ -196,8 +244,7 @@ export function PrepChoice({
   );
   return purchase &&
     !value &&
-    !suggested &&
-    source.category !== "Meat & Seafood" ? (
+    (skip || (!suggested && source.category !== "Meat & Seafood")) ? (
     <details>
       <summary>Optional prep</summary>
       {controls}

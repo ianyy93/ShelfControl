@@ -4,6 +4,8 @@ export const categories = [
   "Meat & Seafood",
   "Dairy & Eggs",
   "Frozen Entrées & Prepared Meals",
+  "Frozen Breakfast",
+  "Breakfast",
   "Noodles & Dry Staples",
   "Canned & Preserved Foods",
   "Seasonings & Sauces",
@@ -46,6 +48,7 @@ export type Batch = {
   mealEstimate?: number;
 };
 export type Item = {
+  prep?: string | null; // absent learns from history, null means skip, id selects output
   consume?: Consume;
   requestedCode?: string;
   id: string;
@@ -100,7 +103,17 @@ export type Purchase = {
   lines: PurchaseLine[];
 };
 export type History = { id: string; date: string; description: string };
+export type Target = {
+  category: Category;
+  mode: "stock" | "meals" | "off";
+  quantity: number;
+  unit?: string;
+  rate?: number;
+  except: string[];
+};
 export type State = {
+  targets?: Target[];
+  stockReviews?: Record<string, { approved: string[]; baseline: string }>;
   products?: Product[];
   events?: Record<string, unknown>[];
   revision: number;
@@ -302,6 +315,11 @@ export function coverage(items: Item[], category: Category, on: string) {
     for (const b of i.batches) {
       if (b.pending || !usable(b, on) || b.tags.includes("soup")) continue;
       const q = b.quantity;
+      if (q === null) {
+        unknown++;
+        continue;
+      }
+      if (!q) continue;
       if (b.mealEstimate !== undefined) meals += b.mealEstimate;
       else if (q === null || i.mealsPerUnit === undefined) unknown++;
       else meals += q * i.mealsPerUnit;
@@ -314,7 +332,127 @@ export function coverage(items: Item[], category: Category, on: string) {
   }
   return { meals, unknown };
 }
+export function mealOnly(c: Category) {
+  return [
+    "Vegetables",
+    "Meat & Seafood",
+    "Breakfast",
+    "Frozen Breakfast",
+    "Frozen Entrées & Prepared Meals",
+  ].includes(c);
+}
+export function targetEdit(target: Target): Edit {
+  return (s) => {
+    const { category, mode, quantity, unit: u, rate, except } = target;
+    assert(
+      categories.includes(category) &&
+        ["meals", "stock", "off"].includes(mode) &&
+        Number.isFinite(quantity) &&
+        quantity >= 0 &&
+        quantity <= 1e8,
+      "Check category target",
+    );
+    assert(
+      !except.some(
+        (id) => !s.items.some((i) => i.id === id && i.category === category),
+      ) && new Set(except).size === except.length,
+      "Check category exceptions",
+    );
+    if (mode === "stock")
+      assert(
+        !mealOnly(category) &&
+          u &&
+          knownUnit(u) &&
+          unit(u) === u &&
+          rate === undefined,
+        "Choose a compatible stock unit",
+      );
+    if (mode === "meals" && rate !== undefined)
+      assert(
+        positive(rate) && rate <= 1e8 && u && knownUnit(u) && unit(u) === u,
+        "Check meals per unit",
+      );
+    const targets = (s.targets ?? []).filter((t) => t.category !== category);
+    targets.push({ ...target, mode: quantity > 0 ? mode : "off" });
+    return {
+      ...s,
+      targets,
+      revision: s.revision + 1,
+      history: [
+        ...s.history,
+        {
+          id: id(),
+          date: today(),
+          description: "Updated category target · " + category,
+        },
+      ],
+    };
+  };
+}
+export function participates(i: Item, t: Target) {
+  return (
+    i.category === t.category &&
+    !t.except.includes(i.id) &&
+    t.mode !== "off" &&
+    (t.mode === "meals" || convert(1, i.unit, t.unit!) !== null)
+  );
+}
+export function sharedCoverage(s: State, t: Target, on: string) {
+  const cutoff = s.nextShop > on ? s.nextShop : on;
+  const members = s.items.filter((i) => participates(i, t));
+  let amount = 0,
+    unknown = 0,
+    expiring = 0;
+  const pending = s.items.some((i) =>
+    i.batches.some(
+      (b) =>
+        b.pending && members.some((m) => m.id === b.pending) && usable(b, on),
+    ),
+  );
+  for (const i of members)
+    for (const b of i.batches) {
+      if (
+        b.pending ||
+        b.tags.includes("soup") ||
+        !usable(b, on) ||
+        b.quantity === 0
+      )
+        continue;
+      if (!usable(b, cutoff)) {
+        expiring++;
+        continue;
+      }
+      if (b.quantity === null) {
+        unknown++;
+        continue;
+      }
+      const base = t.unit ? convert(b.quantity, i.unit, t.unit) : null;
+      if (t.mode === "stock" && base !== null) amount += base;
+      else if (b.mealEstimate !== undefined) amount += b.mealEstimate;
+      else if (i.mealsPerUnit !== undefined)
+        amount += b.quantity * i.mealsPerUnit;
+      else if (t.rate && base !== null) amount += base * t.rate;
+      else unknown++;
+    }
+  return {
+    target: t,
+    members,
+    amount,
+    unknown,
+    expiring,
+    pending,
+    gap: Math.max(0, t.quantity - amount),
+  };
+}
 export function recommendations(s: State, on: string) {
+  const targets = s.targets ?? [];
+  const shared = targets
+    .filter((t) => t.mode !== "off")
+    .map((t) => sharedCoverage(s, t, on));
+  const own = s.items.filter((i) => !targets.some((t) => participates(i, t)));
+  const weeklyItems = own.filter(
+    (i) => !targets.some((t) => t.category === i.category),
+  );
   const waiting = new Set(
     s.items.flatMap((i) =>
       i.batches.filter((b) => b.pending && usable(b, on)).map((b) => b.pending),
@@ -322,10 +460,10 @@ export function recommendations(s: State, on: string) {
   );
   const weekly = Array.from(
     new Set(
-      s.items.filter((i) => i.policy === "weekly").map((i) => i.category),
+      weeklyItems.filter((i) => i.policy === "weekly").map((i) => i.category),
     ),
   ).map((category) => {
-    const v = coverage(s.items, category, on);
+    const v = coverage(weeklyItems, category, on);
     return {
       category,
       ...v,
@@ -336,7 +474,7 @@ export function recommendations(s: State, on: string) {
       gap: Math.max(0, s.plannedMeals - v.meals),
     };
   });
-  const reserves = s.items
+  const reserves = own
     .filter((i) => !waiting.has(i.id) && i.policy !== "manual" && i.reserve > 0)
     .map((i) => ({ item: i, ...stock(i, on, true) }))
     .filter((x) => x.quantity < x.item.reserve)
@@ -348,6 +486,7 @@ export function recommendations(s: State, on: string) {
   );
   return {
     weekly,
+    shared,
     reserves,
     soups,
     expiring: s.items.flatMap((i) =>
@@ -674,6 +813,7 @@ export function changeBatch(
     date: today(),
     itemId,
     batchId,
+    stockUnit: i.unit,
     before: structuredClone(b),
     op,
   });
@@ -1004,13 +1144,18 @@ export function upgradeSample(saved: State): State {
 
 // Only explicitly confirmed sizes are reusable. A total alone says nothing
 // about how many packs were in each bag.
-export function bagSizes(s: State, itemId: string) {
+export function bagSizes(s: State, itemId: string, code?: string) {
   const recent = s.purchases
     .slice()
     .reverse()
     .flatMap((p) =>
       p.lines
-        .filter((l) => l.itemId === itemId && l.packsPerBag !== undefined)
+        .filter(
+          (l) =>
+            l.itemId === itemId &&
+            (!code || (l.code && barcode(l.code) === barcode(code))) &&
+            l.packsPerBag !== undefined,
+        )
         .map((l) => l.packsPerBag!),
     );
   return [...new Set([3, 4, 5, ...recent])].slice(0, 8);

@@ -1,0 +1,17 @@
+{
+  "id": "fixture-trip-15",
+  "date": "2026-01-06",
+  "store": "Test mart",
+  "lines": [
+    {
+      "name": "SES NDL 03",
+      "purchased": 1,
+      "purchaseUnit": "bag",
+      "packsPerBag": 3,
+      "inventoryQuantity": 3,
+      "inventoryUnit": "pack",
+      "currency": "CAD",
+      "totalPrice": 5.4
+    }
+  ]
+}

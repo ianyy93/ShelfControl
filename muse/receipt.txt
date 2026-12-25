@@ -1,0 +1,9 @@
+TEST MART    2026-01-05    CAD
+SES NDL 03     1 bag     6.00
+Ginger noodls  1 bag     4.50
+Total                   10.50
+
+Synthetic shelf notes
+SES NDL 03 is Pebble original trio, barcode 036000291452, three individual packs.
+Ginger noodls is Ginger noodles. The number of packs is unreadable.
+Test with receipt.json in Import assistant JSON. No image upload or external scan.

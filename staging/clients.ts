@@ -17,6 +17,7 @@ import {
 import { household, request } from "../src/v2/repository";
 import {
   editItem,
+  targetEdit,
   changeBatch,
   recordPurchase,
   processStock,
@@ -245,6 +246,36 @@ async function run() {
   );
   assert.equal(i.batches.find((x: any) => x.id === newId).location, "Upstairs");
   assert.equal(final.history.length, before.history.length + 7);
+  const target = {
+    category: "Breakfast",
+    mode: "meals",
+    quantity: 3,
+    unit: "pcs",
+    rate: 0.5,
+    except: [],
+  } as const;
+  const nextTarget = {
+    ...target,
+    except: [] as string[],
+    quantity: final.revision % 2 ? 3 : 4,
+  };
+  const previous = final.targets?.find((t: any) => t.category === "Breakfast");
+  if (previous?.quantity === nextTarget.quantity) nextTarget.quantity += 1;
+  await a.repo.commit(id(), targetEdit(nextTarget));
+  const updated = await b.call(read);
+  assert.deepEqual(updated.targets.at(-1), nextTarget);
+  await b.repo.commit(
+    id(),
+    editItem(i.id, "Change prep", (x) => {
+      x.prep = x.prep === null ? x.id : null;
+    }),
+  );
+  const synced = await a.call(read);
+  assert.equal(
+    synced.items.find((x: any) => x.id === i.id).prep,
+    i.prep === null ? i.id : null,
+  );
+  console.log("PASS shared target and prep preference sync");
   console.log(
     "PASS membership, concurrency, idempotency and history",
     final.revision,

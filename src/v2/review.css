@@ -567,3 +567,18 @@ section > h2 {
 .confirm-line {padding:8px;background:#edf4ec;border-radius:10px}
 @media(max-height:510px){.stock-review .apply-review{position:static}}
 @media(max-width:540px){.stock-review .row{display:grid;grid-template-columns:minmax(0,1fr)}}
+.stock-entry>summary:has(.actions){display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;gap:4px}
+.stock-entry>summary:has(.actions)::-webkit-details-marker{display:none}
+.stock-entry>summary>span::before{content:"▸ "}
+.stock-entry[open]>summary>span::before{content:"▾ "}
+.stock-entry[open]>summary>small{grid-column:1/-1}
+.stock-entry:not([open])>summary:has(.quick-use){grid-template-columns:minmax(0,1fr) 31% 44px;gap:4px}
+.stock-entry>summary>.actions{padding:0;margin:0;min-width:44px}
+.daily>button{width:100%;margin:3px 0}
+.daily button small,.goal summary small{display:block}
+.targets,.goal{overflow-wrap:anywhere}
+.daily>button:not(.primary){background:#e1efdf;color:#163d32}
+.daily>button small{color:inherit}
+.daily .row{align-items:end}
+.targets form > label:first-of-type{flex-basis:100%}
+.daily .row{grid-template-columns:minmax(0,1fr) auto}

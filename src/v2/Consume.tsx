@@ -5,6 +5,7 @@ import {
   suggestAction,
   unit,
   type Consume,
+  type State,
   type Item,
   type Edit,
   type Category,
@@ -52,13 +53,34 @@ export function Action({
     </div>
   );
 }
+export function learnedUse(s: State, i: Item): Consume | undefined {
+  const uses = (s.events ?? [])
+    .filter(
+      (e) =>
+        e.itemId === i.id && (e.op as { kind?: string })?.kind === "consume",
+    )
+    .slice(-3);
+  const votes = new Map<Consume, number>();
+  for (const e of uses) {
+    if (e.stockUnit !== i.unit) continue;
+    const before = e.before as { quantity: number; prepared?: boolean };
+    const n = (e.op as { quantity: number | null }).quantity ?? before.quantity;
+    const choice = before.prepared && n === before.quantity ? "whole" : n;
+    if (!choice) continue;
+    votes.set(choice, (votes.get(choice) ?? 0) + 1);
+  }
+  return [...votes].find(([, n]) => n >= 2)?.[0];
+}
 export function Setting({
+  s,
   i,
   save,
 }: {
+  s: State;
   i: Item;
   save: (edit: Edit) => Promise<boolean>;
 }) {
+  const tip = learnedUse(s, i);
   const current = i.consume ?? suggestAction(i.category, i.unit);
   const [value, set] = useState(current);
   return (
@@ -83,6 +105,11 @@ export function Setting({
         }}
       >
         <Action value={value} u={i.unit} onChange={set} />
+        {tip !== undefined && tip !== current && (
+          <button type="button" onClick={() => set(tip)}>
+            Try usual · {tip === "whole" ? "whole pack" : tip + " " + i.unit}
+          </button>
+        )}
         <button>Save default</button>
       </form>
     </details>

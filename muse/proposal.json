@@ -1,0 +1,72 @@
+{
+  "format": "shelfcontrol-stock-review",
+  "version": 1,
+  "changes": [
+    {
+      "source": {
+        "name": "Trial tins",
+        "category": "Canned & Preserved Foods",
+        "inventoryQuantity": 10,
+        "inventoryEntries": [
+          {
+            "quantity": 5,
+            "amount": 1,
+            "unit": "can",
+            "location": "Pantry",
+            "packageSize": 425,
+            "packageUnit": "g",
+            "brand": "Bay",
+            "isOpened": true
+          },
+          {
+            "quantity": 5,
+            "amount": 1,
+            "unit": "can",
+            "location": "Shelf",
+            "packageSize": 180,
+            "packageUnit": "g",
+            "brand": "Hill"
+          }
+        ],
+        "priceHistory": [
+          {
+            "price": 5,
+            "quantity": 2,
+            "unitStr": "can",
+            "date": "2025-01-01",
+            "store": "Test mart"
+          }
+        ]
+      },
+      "category": "Canned & Preserved Foods",
+      "unit": "can",
+      "batches": [
+        "check",
+        "contents"
+      ]
+    },
+    {
+      "source": {
+        "name": "Soup bones",
+        "category": "Meat & Seafood",
+        "inventoryQuantity": 1,
+        "inventoryEntries": [
+          {
+            "quantity": 1,
+            "amount": 1.2,
+            "unit": "kg",
+            "location": "Freezer",
+            "tags": [
+              "soup"
+            ]
+          }
+        ]
+      },
+      "category": "Meat & Seafood",
+      "unit": "portion",
+      "batches": [
+        "check"
+      ]
+    }
+  ]
+}
