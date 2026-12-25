@@ -1,3 +1,4 @@
+import { yieldReview } from "./domain";
 import { it, expect } from "vitest";
 import { sample, market, sampleReceipt } from "./sample";
 import {
@@ -31,8 +32,8 @@ it("blocks expired processing and manual use, preserves explicit discard history
 });
 it("checks count yield and separates prep from ready", () => {
   expect(readiness(loin(base))).toContain("Prep 2.4 kg");
-  for (const n of [999, 1.5, 501]) expect(() => prep(base, n)).toThrow(/yield/);
-  expect(loin(prep(base, 14)).batches).toHaveLength(0);
+  for (const n of [999, 1.5, 499, 14])
+    expect(() => prep(base, n)).toThrow(/yield/);
 });
 const p = structuredClone(sampleReceipt);
 p.date = "2026-01-01";
@@ -112,7 +113,47 @@ it("applies the same preparation and discard guardrails on trusted commands", ()
   };
   expect(() => execute(state, command)).toThrow(/yield/);
   command.outputs[0].quantity = 14;
-  expect(loin(execute(state, command)).batches).toHaveLength(0);
+  const verified = yieldReview(
+    state,
+    "loin",
+    b.id,
+    "chops",
+    2.4,
+    0,
+    command.outputs,
+  )!.proof;
+  const approved = { ...command, verified };
+  expect(loin(execute(state, approved)).batches).toHaveLength(0);
+  for (const change of [
+    { used: 2 },
+    { waste: 0.2 },
+    { outputs: [{ ...command.outputs[0], label: "Changed" }] },
+    { outputs: [{ ...command.outputs[0], quantity: 499 }] },
+  ])
+    expect(() => execute(state, { ...approved, ...change })).toThrow(/yield/);
+  expect(() =>
+    execute({ ...state, revision: state.revision + 1 }, approved),
+  ).toThrow(/yield/);
+  const bulk = structuredClone(state);
+  loin(bulk).batches[0].quantity = 120;
+  const outputs = [{ ...command.outputs[0], quantity: 600 }];
+  const proof = yieldReview(
+    bulk,
+    "loin",
+    b.id,
+    "chops",
+    120,
+    0,
+    outputs,
+  )!.proof;
+  expect(
+    execute(bulk, {
+      ...command,
+      used: 120,
+      outputs,
+      verified: proof,
+    }).events?.at(-1)?.verifiedYield,
+  ).toBe(true);
   b.expires = "2001-01-01";
   expect(() => execute(state, command)).toThrow(/Expired/);
   delete b.pending;
@@ -140,4 +181,39 @@ it("rechecks receipt metadata, distinct transaction and revision on the server",
   expect(submit(s, checked).revision).toBe(s.revision + 1);
   expect(() => submit({ ...s, revision: s.revision + 1 }, checked)).toThrow();
   expect(() => submit(s, { ...checked, total: 88 })).toThrow();
+});
+
+it("compares only verified yields and binds the split, expiry and location", () => {
+  const state = structuredClone(base),
+    b = loin(state).batches[0];
+  const outputs = [4, 5, 5].map((quantity) => ({
+    quantity,
+    label: "Bag",
+    location: "Cold",
+  }));
+  const review = (s: typeof state, o = outputs) =>
+    yieldReview(s, "loin", b.id, "chops", 1.2, 0, o)!;
+  const first = review(state);
+  const next = processStock(
+    state,
+    state.revision,
+    "loin",
+    b.id,
+    "chops",
+    1.2,
+    0,
+    outputs,
+    first.proof,
+  );
+  expect(review(next).unusual).toBe(false);
+  expect(review(next, [{ ...outputs[0], quantity: 499 }]).unusual).toBe(true);
+  for (const changed of [
+    [5, 4, 5].map((quantity) => ({ ...outputs[0], quantity })),
+    outputs.map((x) => ({ ...x, location: "Elsewhere" })),
+    outputs.map((x) => ({ ...x, expires: "2099-03-05" })),
+  ])
+    expect(review(state, changed).proof).not.toEqual(first.proof);
+  loin(state).unit = "L";
+  expect(review(state).summary).toContain("mL per piece");
+  expect(review(state, [{ ...outputs[0], quantity: 2.5 }]).proof).toBe("");
 });

@@ -21,6 +21,7 @@ import {
   changeBatch,
   recordPurchase,
   processStock,
+  yieldReview,
   id,
   stock,
 } from "../src/v2/domain";
@@ -275,6 +276,74 @@ async function run() {
   assert.equal(
     synced.items.find((x: any) => x.id === i.id).prep,
     i.prep === null ? i.id : null,
+  );
+  const raw = id(),
+    line = id();
+  const purchased = await a.repo.commit(id(), (v) =>
+    recordPurchase(v, {
+      ...order,
+      store: id(),
+      id: id(),
+      lines: [
+        {
+          ...sampleReceipt.lines[0],
+          id: line,
+          itemId: raw,
+          name: "Bulk carrots " + raw,
+          purchased: 120,
+          purchaseUnit: "kg",
+          inventoryQuantity: 120,
+          inventoryUnit: "kg",
+          pending: "carrots",
+        },
+      ],
+    }),
+  );
+  const outputs = [{ quantity: 600, label: "Counted", location: "Cold" }];
+  const process = {
+    kind: "process",
+    source: raw,
+    batch: line,
+    target: "carrots",
+    used: 120,
+    waste: 0,
+    outputs,
+  };
+  const verified = yieldReview(
+    purchased,
+    raw,
+    line,
+    "carrots",
+    120,
+    0,
+    outputs,
+  )!.proof;
+  for (const cmd of [process, { ...process, verified, used: 119 }])
+    await assert.rejects(
+      b.call({
+        action: "commit",
+        revision: purchased.revision,
+        key: id(),
+        command: cmd,
+      }),
+    );
+  const done = await b.repo.commit(id(), (v) =>
+    processStock(
+      v,
+      purchased.revision,
+      raw,
+      line,
+      "carrots",
+      120,
+      0,
+      outputs,
+      verified,
+    ),
+  );
+  assert.equal(done.revision, purchased.revision + 1);
+  assert.equal((await a.call(read)).events.at(-1).verifiedYield, true);
+  console.log(
+    "PASS two clients rejected missing/edited yield and synced 600 verified pieces",
   );
   console.log("PASS shared target and prep preference sync");
   console.log(

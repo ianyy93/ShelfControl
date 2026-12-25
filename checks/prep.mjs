@@ -1,15 +1,18 @@
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import assert from "node:assert/strict";
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM_PATH,
-});
+const browser =
+  process.env.ENGINE === "webkit"
+    ? await webkit.launch()
+    : await chromium.launch({
+        executablePath: process.env.CHROMIUM_PATH,
+      });
 try {
   const p = await browser.newPage({
     viewport: { width: 375, height: 812 },
     isMobile: true,
     hasTouch: true,
   });
-  p.setDefaultTimeout(8000);
+  p.setDefaultTimeout(25000);
   const click = (t, x = p) => x.getByText(t, { exact: true }).first().click();
   const fill = (t, v, x = p) => x.getByLabel(t, { exact: true }).fill(v);
   await p.goto(process.argv[2] || "http://localhost:4173/ShelfControl.html");
@@ -50,6 +53,18 @@ try {
         .click();
       await fill("label", "Bag " + j, f);
       await fill("location", j ? "Freezer" : "Fridge", f);
+    }
+    if (name === "Whole pork loin") {
+      const box = panel.getByLabel(/I verified this yield/);
+      const submit = panel.getByText("Confirm processing", { exact: true });
+      const q = panel.locator("fieldset input").first();
+      for (const v of ["989", "489", "4"]) {
+        await q.fill(v);
+        if (!(await submit.isDisabled())) throw Error("Silent yield");
+        await box.check();
+        assert(await submit.isEnabled());
+      }
+      await panel.getByText(/171.43 g per piece/).waitFor();
     }
     await click("Confirm processing", panel);
     await p.getByText(/Processed/).waitFor();

@@ -1,3 +1,4 @@
+import { yieldReview } from "./domain";
 import { it, expect } from "vitest";
 import {
   changeBatch,
@@ -139,9 +140,18 @@ it("keeps prepared packs and ordinary items flat and doesn't transfer a cut's re
     inventoryUnit: "kg",
     purchaseUnit: "kg",
   });
-  const n = processStock(s, s.revision, "shell", "a", "chops", 3, 0, [
-    { quantity: 4, label: "Test", location: "Freezer" },
-  ]);
+  const outputs = [{ quantity: 4, label: "Test", location: "Freezer" }];
+  const n = processStock(
+    s,
+    s.revision,
+    "shell",
+    "a",
+    "chops",
+    3,
+    0,
+    outputs,
+    yieldReview(s, "shell", "a", "chops", 3, 0, outputs)?.proof,
+  );
   expect(get(n).batches).toHaveLength(0);
   expect(
     n.items.find((i) => i.id === "chops")!.batches.at(-1)!.retail,

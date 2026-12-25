@@ -147,6 +147,7 @@ function command(s: State, next: State) {
       return { kind: "batch", item: e.itemId, batch: e.batchId, op: e.op };
     return {
       kind: "process",
+      ...(e.verified ? { verified: e.verified } : {}),
       source: e.source,
       batch: e.before.id,
       target: e.target,

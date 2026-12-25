@@ -1340,6 +1340,109 @@ export type Output = {
   label: string;
   expires?: string;
 };
+// Only a review of this exact proposal travels with the command. No conversion is learned.
+export function yieldReview(
+  s: State,
+  source: string,
+  batch: string,
+  target: string,
+  used: number,
+  waste: number,
+  outputs: Output[],
+) {
+  const i = s.items.find((x) => x.id === source),
+    t = s.items.find((x) => x.id === target),
+    b = i?.batches.find((x) => x.id === batch);
+  if (!i || !t || !b || convert(1, t.unit, i.unit) !== null) return;
+  const total = outputs.reduce((n, x) => n + x.quantity, 0);
+  const counted = [...groups.Count, ...groups.Packaging].includes(unit(t.unit));
+  const average = (used - waste) / total;
+  const valid =
+    positive(used) &&
+    b.quantity !== null &&
+    used <= b.quantity &&
+    waste >= 0 &&
+    waste < used &&
+    positive(total) &&
+    positive(average) &&
+    outputs.every(
+      (x) =>
+        positive(x.quantity) &&
+        x.quantity <= 1e8 &&
+        (!counted || Number.isSafeInteger(x.quantity)),
+    ) &&
+    (!counted || Number.isSafeInteger(total));
+  const proof = valid
+    ? JSON.stringify([
+        s.revision,
+        source,
+        batch,
+        b.quantity,
+        b.expires ?? "",
+        b.label,
+        b.location,
+        i.unit,
+        target,
+        t.unit,
+        used,
+        waste,
+        outputs.map((x) => [
+          x.quantity,
+          x.label.trim(),
+          x.location.trim(),
+          x.expires || b.expires || "",
+        ]),
+      ])
+    : "";
+  const grams = convert(average, i.unit, "g"),
+    ml = convert(average, i.unit, "ml");
+  const basis = grams !== null ? "g" : ml !== null ? "mL" : i.unit;
+  const display = Number((grams ?? ml ?? average).toPrecision(5));
+  const last = s.events
+    ?.slice()
+    .reverse()
+    .find(
+      (e) =>
+        e.source === source &&
+        e.target === target &&
+        e.inputUnit === i.unit &&
+        e.outputUnit === t.unit &&
+        e.verifiedYield === true,
+    );
+  const prior = Number(last?.inputPerOutput);
+  return {
+    proof,
+    average,
+    summary: valid
+      ? used +
+        " " +
+        i.unit +
+        " " +
+        i.name +
+        (waste ? " less " + waste + " " + i.unit + " waste" : "") +
+        " → " +
+        total +
+        " " +
+        t.unit +
+        " " +
+        t.name +
+        " (" +
+        outputs.map((x) => x.quantity).join(" + ") +
+        "). Average input ≈ " +
+        display +
+        " " +
+        basis +
+        " per " +
+        (unit(t.unit) === "pcs" ? "piece" : t.unit) +
+        "."
+      : "Check input, waste and yield." +
+        (counted ? " Enter whole counts." : ""),
+    unusual:
+      valid &&
+      positive(prior) &&
+      (average < prior * 0.5 || average > prior * 2),
+  };
+}
 export function processStock(
   s: State,
   revision: number,
@@ -1349,6 +1452,7 @@ export function processStock(
   used: number,
   waste: number,
   outputs: Output[],
+  verified?: string,
 ): State {
   assert(s.revision === revision, "Stock changed. Review again.");
   const out = structuredClone(s),
@@ -1381,28 +1485,13 @@ export function processStock(
     "Check yield, locations and expiry",
   );
   const equivalent = convert(total, t.unit, i.unit);
-  if (
-    equivalent === null &&
-    [...groups.Count, ...groups.Packaging].includes(unit(t.unit))
-  ) {
+  const review = yieldReview(s, source, batch, target, used, waste, outputs);
+  if (review)
     assert(
-      outputs.every((x) => Number.isSafeInteger(x.quantity)) && total <= 500,
-      "Check yield: " +
-        (used - waste) +
-        " " +
-        i.unit +
-        " → " +
-        total +
-        " " +
-        t.unit +
-        ". Use whole counts, at most 500 per run.",
+      review.proof && verified === review.proof,
+      "Check yield and verify the current quantities and batches.",
     );
-  }
-  if (
-    i === t ||
-    (equivalent !== null &&
-      ["kg", "g", "lb", "oz", "ml", "l"].includes(unit(i.unit)))
-  )
+  else
     assert(
       equivalent !== null && Math.abs(equivalent + waste - used) < 1e-8,
       "Reconcile output plus waste with input",
@@ -1442,7 +1531,8 @@ export function processStock(
       " " +
       t.unit +
       " " +
-      t.name,
+      t.name +
+      (review ? " · Yield verified" : ""),
   };
   out.history.push(event);
   (out.events ??= []).push({
@@ -1452,6 +1542,15 @@ export function processStock(
     before,
     used,
     waste,
+    ...(review
+      ? {
+          verifiedYield: true,
+          inputUnit: i.unit,
+          outputUnit: t.unit,
+          inputPerOutput: review.average,
+          verified,
+        }
+      : {}),
     made: structuredClone(made),
   });
   out.revision++;

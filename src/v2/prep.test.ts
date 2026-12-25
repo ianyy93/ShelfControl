@@ -1,3 +1,4 @@
+import { yieldReview } from "./domain";
 import { it, expect } from "vitest";
 import { market, sample } from "./sample";
 import {
@@ -38,6 +39,7 @@ it("transforms once with preserved provenance", () => {
     2.4,
     0,
     rows(4, 5, 5),
+    yieldReview(s, "loin", "loin-line", "chops", 2.4, 0, rows(4, 5, 5))!.proof,
   );
   const b = n.items.find((i) => i.id === "chops")!.batches.slice(-3);
   expect(b.map((x) => x.quantity)).toEqual([4, 5, 5]);

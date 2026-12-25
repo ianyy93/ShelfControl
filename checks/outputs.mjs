@@ -56,6 +56,7 @@ try {
     .filter({ hasText: /^location/ })
     .click();
   await panel.getByLabel("location", { exact: true }).fill("Fridge");
+  await panel.getByLabel(/I verified this yield/).check();
   await click("Confirm processing", panel);
   await p.getByText(/Processed/).waitFor();
   await p.reload();

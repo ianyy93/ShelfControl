@@ -10,6 +10,7 @@ import {
   convert,
   findAlias,
   processStock,
+  yieldReview,
   unit,
   type Item,
   type State,
@@ -324,25 +325,36 @@ export function Process({ s, save, i, b }: Props & { i: Item; b: Batch }) {
   const [rows, update] = useState([
     { quantity: "", label: "", location: b.location, expires: b.expires || "" },
   ]);
+  const [input, setInput] = useState(String(b.quantity ?? "")),
+    [waste, setWaste] = useState("0"),
+    [verified, verify] = useState("");
+  const inputAmt = Number(input),
+    wasteAmt = Number(waste),
+    outs = rows.map((r) => ({
+      ...r,
+      location: r.location.trim(),
+      label:
+        r.label.trim() ||
+        [b.label || i.name, b.bought, "#" + (rows.indexOf(r) + 1)]
+          .filter(Boolean)
+          .join(" "),
+      quantity: +r.quantity,
+    }));
+
+  const review = yieldReview(s, i.id, b.id, target, inputAmt, wasteAmt, outs);
+  const checked = !!review?.proof && verified === review.proof;
   if (b.quantity === null || (b.expires && b.expires < today())) return null;
   return (
     <details>
       <summary>Process now · {i.name}</summary>
       <form
+        onChangeCapture={() => verify("")}
+        onClickCapture={(e) => {
+          if ((e.target as Element).closest('button[type="button"]'))
+            verify("");
+        }}
         onSubmit={(e) => {
           e.preventDefault();
-          const f = new FormData(e.currentTarget);
-          const inputAmt = Number(f.get("input")),
-            wasteAmt = Number(f.get("waste")),
-            outs = rows.map((r) => ({
-              ...r,
-              label:
-                r.label.trim() ||
-                [b.label || i.name, b.bought, "#" + (rows.indexOf(r) + 1)]
-                  .filter(Boolean)
-                  .join(" "),
-              quantity: +r.quantity,
-            }));
           save(
             (x) =>
               processStock(
@@ -354,6 +366,7 @@ export function Process({ s, save, i, b }: Props & { i: Item; b: Batch }) {
                 inputAmt,
                 wasteAmt,
                 outs,
+                checked ? verified : undefined,
               ),
             "Processed",
             "process:" +
@@ -378,12 +391,19 @@ export function Process({ s, save, i, b }: Props & { i: Item; b: Batch }) {
             type="number"
             step="any"
             name="input"
-            defaultValue={b.quantity}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
           />
         </label>
         <label>
           Waste ({i.unit})
-          <input type="number" step="any" name="waste" defaultValue="0" />
+          <input
+            type="number"
+            step="any"
+            name="waste"
+            value={waste}
+            onChange={(e) => setWaste(e.target.value)}
+          />
         </label>
         <PrepChoice
           s={s}
@@ -468,7 +488,27 @@ export function Process({ s, save, i, b }: Props & { i: Item; b: Batch }) {
           Input cost including waste is shared equally per output unit. Original
           expiry is the latest allowed.
         </small>
-        <button>Confirm processing</button>
+        {review && (
+          <div aria-live="polite">
+            <p>{review.summary}</p>
+            {review.unusual && (
+              <strong>
+                Average input per unit differs by more than a factor of two from
+                your last verified yield. Check the units.
+              </strong>
+            )}
+            <label>
+              <input
+                type="checkbox"
+                disabled={!review.proof}
+                checked={checked}
+                onChange={(e) => verify(e.target.checked ? review.proof : "")}
+              />
+              I verified this yield and batch split
+            </label>
+          </div>
+        )}
+        <button disabled={!!review && !checked}>Confirm processing</button>
       </form>
     </details>
   );

@@ -161,6 +161,7 @@ const command = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("process"),
+      verified: z.string().max(100000).optional(),
       source: key,
       batch: key,
       target: key,
@@ -247,6 +248,7 @@ export function execute(s: State, raw: unknown): State {
         c.used,
         c.waste,
         c.outputs as Parameters<typeof processStock>[7],
+        c.verified,
       );
       break;
     case "details":
