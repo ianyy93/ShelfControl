@@ -34,7 +34,12 @@ type Original = {
   unit?: string;
 };
 export type Method = "packages" | "contents" | "check" | "individual";
-export type Plan = { unit: string; category: Category; batches: Method[] };
+export type Plan = {
+  packageLabel?: string;
+  unit: string;
+  category: Category;
+  batches: Method[];
+};
 export type Change = {
   id: string;
   unit: string;
@@ -42,6 +47,8 @@ export type Change = {
   amounts: (number | null)[];
   selected: boolean[];
   sizes?: boolean[];
+  portions?: boolean[];
+  packageLabel?: string;
 };
 export type ReviewRow = {
   item: Item;
@@ -160,7 +167,7 @@ export function proposals(text: string, rows: ReviewRow[]) {
     requireValid(
       change &&
         Object.keys(change).every((k) =>
-          ["source", "unit", "category", "batches"].includes(k),
+          ["source", "unit", "category", "batches", "packageLabel"].includes(k),
         ),
     );
     const { source, unit: u, category, batches } = change;
@@ -191,7 +198,17 @@ export function proposals(text: string, rows: ReviewRow[]) {
       continue;
     }
     seen.add(id);
-    result.set(id, { unit: u, category, batches });
+    const label = change.packageLabel;
+    requireValid(
+      label === undefined ||
+        (u === "pcs" && [...groups.Packaging, "head"].includes(label)),
+    );
+    result.set(id, {
+      unit: u,
+      category,
+      batches,
+      ...(label ? { packageLabel: label } : {}),
+    });
   }
   return { result, skipped };
 }
@@ -223,10 +240,11 @@ export function suggest(
     row.issues.some((t) => /differs|negative|expiry/i.test(t))
   )
     return null;
-  if (method === "packages" && groups.Packaging.includes(u)) return e.quantity;
+  if (method === "packages" && (u === "pcs" || groups.Packaging.includes(u)))
+    return e.quantity;
   if (
     method === "individual" &&
-    u === "pack" &&
+    (u === "pack" || u === "pcs") &&
     whole(e.amount) &&
     /^servings?$/i.test(e.unit?.trim() || "")
   ) {
@@ -254,7 +272,7 @@ export function printed(
   const size = e.packageSize ?? e.amount,
     basis = e.packageSize != null ? e.packageUnit : e.unit;
   if (
-    groups.Packaging.includes(u) &&
+    (groups.Packaging.includes(u) || u === "pcs") &&
     size &&
     size > 0 &&
     size <= 1e8 &&
@@ -328,6 +346,19 @@ export function applyReview(
           u,
       );
       b.quantity = n;
+      if (change.packageLabel && u === "pcs" && !change.portions?.[k]) {
+        requireValid(
+          [...groups.Packaging, "head"].includes(change.packageLabel),
+        );
+        b.packageLabel = change.packageLabel;
+      }
+      if (change.portions?.[k]) {
+        requireValid(change.portions[k] === true && u !== "portion" && n > 0);
+        b.prepared = true;
+        i.consume = "whole";
+        details.push("One prepared portion");
+      }
+
       b.retail = printed(row.source.inventoryEntries[k], u) ?? {};
       if (change.sizes && !change.sizes[k]) {
         delete b.retail.size;
@@ -348,6 +379,11 @@ export function applyReview(
         " · " +
         details.join(", "),
     });
+    if (i.unit !== u) {
+      if (i.shopping) i.shoppingUnit ??= i.unit;
+      if (!change.portions?.some(Boolean))
+        i.consume = u === "pcs" || u === "portion" ? 1 : "manual";
+    }
     i.unit = u;
     i.category = category;
     const approved = [
@@ -358,4 +394,70 @@ export function applyReview(
   }
   out.revision++;
   return out;
+}
+
+// The grouped path accepts complete, unchanged evidence only. Individual reviews
+// can still supply a physical count when the old package record is incomplete.
+export function groupChange(row: ReviewRow, plan?: Plan): Change | undefined {
+  const i = row.item;
+  if (
+    !plan ||
+    row.blocked ||
+    row.approved.length ||
+    !i.batches.length ||
+    plan.category === "Other" ||
+    row.source.category?.toLowerCase() === "frozen" ||
+    plan.batches.length !== i.batches.length
+  )
+    return;
+  const amounts = i.batches.map((_, k) => {
+    const method = plan.batches[k],
+      e = row.source.inventoryEntries[k];
+    if (
+      !e ||
+      method === "individual" ||
+      method === "check" ||
+      /variable|assorted|mixed|opened|multi[- ]?pack|\d+\s*[x×]\s*\d+/i.test(
+        e.label || "",
+      )
+    )
+      return null;
+    if (method === "packages") {
+      if (
+        !whole(row.source.inventoryQuantity) ||
+        !plan.packageLabel ||
+        plan.unit !== "pcs"
+      )
+        return null;
+      if (
+        ["bag", "pack", "package", "box", "case", "tray"].includes(
+          plan.packageLabel,
+        ) &&
+        !(e.amount === 1 && unit(e.unit || "") === "pcs")
+      )
+        return null;
+      if (
+        e.amount &&
+        e.amount !== 1 &&
+        ![...groups.Mass, ...groups.Volume].includes(unit(e.unit || ""))
+      )
+        return null;
+    }
+    const n = suggest(row, k, plan.unit, method);
+    return n !== null && n > 0 ? n : null;
+  });
+  if (amounts.includes(null)) return;
+  return {
+    id: i.id,
+    unit: plan.unit,
+    category: plan.category,
+    amounts,
+    selected: amounts.map(() => true),
+    sizes: amounts.map(
+      (_, k) =>
+        plan.batches[k] === "packages" ||
+        !!row.source.inventoryEntries[k].packageSize,
+    ),
+    packageLabel: plan.packageLabel,
+  };
 }

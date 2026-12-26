@@ -1,7 +1,21 @@
 import type { ComponentProps } from "react";
 import { groups, knownUnit, unit } from "./domain";
-export function UnitSelect(props: ComponentProps<"select">) {
+export function UnitSelect({
+  stock = false,
+  legacy = false,
+  ...props
+}: ComponentProps<"select"> & { stock?: boolean; legacy?: boolean }) {
   const raw = String(props.value ?? "");
+  const simple = ["pcs", "portion", ...groups.Mass, ...groups.Volume];
+  const options = stock
+    ? {
+        Stock: simple,
+        "Other · existing labels": [
+          ...groups.Count,
+          ...groups.Packaging,
+        ].filter((x) => !simple.includes(x) && (legacy || x === unit(raw))),
+      }
+    : groups;
   return (
     <select {...props} value={raw ? unit(raw) : props.value}>
       <option value="">Choose unit</option>
@@ -10,7 +24,7 @@ export function UnitSelect(props: ComponentProps<"select">) {
           Review · {raw}
         </option>
       )}
-      {Object.entries(groups).map(([name, units]) => (
+      {Object.entries(options).map(([name, units]) => (
         <optgroup key={name} label={name}>
           {units.map((u) => (
             <option key={u} value={u}>

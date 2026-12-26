@@ -10,6 +10,7 @@ import { UnitSelect, ask } from "./Controls";
 import { retailText } from "./Variants";
 import {
   applyReview,
+  groupChange,
   printed,
   proposals,
   reviewRows,
@@ -34,6 +35,7 @@ function Editor({
   const [category, setCategory] = useState(
     partial ? i.category : plan?.category || i.category,
   );
+  const [portions, mark] = useState(i.batches.map(() => false));
   const [selected, select] = useState(
     i.batches.map((b) => !row.approved.includes(b.id)),
   );
@@ -96,6 +98,7 @@ function Editor({
         <label>
           Stock unit after
           <UnitSelect
+            stock
             disabled={partial}
             value={u}
             onChange={(e) => {
@@ -136,6 +139,23 @@ function Editor({
             </small>
             {selected[k] ? (
               <>
+                {u !== "portion" && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={portions[k]}
+                      onChange={(ev) => {
+                        onPick();
+                        mark(
+                          portions.map((x, j) =>
+                            k === j ? ev.target.checked : x,
+                          ),
+                        );
+                      }}
+                    />
+                    One prepared portion · use this batch together
+                  </label>
+                )}
                 {v?.size && (
                   <label>
                     <input
@@ -156,8 +176,18 @@ function Editor({
                   {b.quantity ?? "?"} {i.unit} → {values[k] || "?"} {u}
                 </b>
                 <label>
+                  {values[k] === "" && (
+                    <small>
+                      {u === "pcs"
+                        ? "How many individual pieces remain? Count inside multipacks."
+                        : u === "portion"
+                          ? "How many portions remain?"
+                          : "How much remains?"}
+                    </small>
+                  )}
                   Confirmed amount ({u})
                   <input
+                    aria-label={"Confirmed amount (" + u + ")"}
                     type="number"
                     min="0"
                     step="any"
@@ -232,7 +262,17 @@ function Editor({
           onChange={(e) =>
             onPick(
               e.target.checked
-                ? { id: i.id, amounts, category, unit: u, selected, sizes }
+                ? {
+                    id: i.id,
+                    amounts,
+                    category,
+                    unit: u,
+                    selected,
+                    sizes,
+                    portions,
+                    packageLabel:
+                      u === plan?.unit ? plan?.packageLabel : undefined,
+                  }
                 : undefined,
             )
           }
@@ -244,20 +284,24 @@ function Editor({
 }
 function Entry({
   hidden,
+  focused,
   row,
   chosen,
   onPick,
 }: {
   row: ReviewRow;
   hidden: boolean;
+  focused: boolean;
   key?: string;
   chosen: boolean;
   onPick: (c?: Change) => void;
 }) {
   const [loaded, load] = useState(false);
+  const ready = groupChange(row, row.plan);
   return (
     <details
       hidden={hidden}
+      open={focused && !hidden ? true : undefined}
       onToggle={(e) => {
         if (e.currentTarget.open) load(true);
       }}
@@ -272,13 +316,22 @@ function Entry({
               " of " +
               row.item.batches.length +
               " reviewed · "}
-          {row.blocked ||
-            (row.plan
-              ? "Proposal · " + row.plan.unit
-              : row.issues.join(" · ") || "Check original")}
+          {ready
+            ? ready.category +
+              " · " +
+              ready.amounts.reduce<number>((a, n) => a + n!, 0) +
+              " " +
+              ready.unit
+            : row.blocked ||
+              (row.plan
+                ? (row.plan.batches.includes("check")
+                    ? "Check remaining · "
+                    : "Proposal · ") + row.plan.unit
+                : row.issues.join(" · ") || "Check original")}
         </small>
       </summary>
-      {loaded && (
+      {ready && <small>{evidence(row, ready)}</small>}
+      {(loaded || (focused && !hidden)) && (
         <>
           {row.issues.length > 0 && <p>{row.issues.join(" · ")}</p>}
           {row.source.category?.toLowerCase() === "frozen" && (
@@ -297,22 +350,64 @@ function Entry({
     </details>
   );
 }
+function evidence(r: ReviewRow, c: Change) {
+  return r.item.batches
+    .map((b, k) => {
+      const e = r.source.inventoryEntries[k];
+      return (
+        (b.quantity ?? "?") +
+        " " +
+        r.item.unit +
+        " → " +
+        c.amounts[k] +
+        " " +
+        c.unit +
+        " · " +
+        (e?.quantity ?? "?") +
+        " " +
+        (c.packageLabel || "packages") +
+        (e?.amount ? " × " + e.amount + " " + e.unit : "") +
+        " · " +
+        b.location
+      );
+    })
+    .join(" / ");
+}
 type Props = {
+  repo?: import("./repository").Repository;
   s: State;
   save: (edit: Edit, message: string) => Promise<boolean>;
 };
-function Workspace({ s, save }: Props) {
+function Workspace({ s, save, repo }: Props) {
   const rows = useMemo(() => reviewRows(s), [s]);
-  const [plans, set] = useState(new Map<string, Plan>()),
+  const [plans, set] = useState(
+      () => new Map<string, Plan>(repo?.reviewDraft?.read() ?? []),
+    ),
     [picked, pick] = useState(new Map<string, Change>()),
     [raw, text] = useState(""),
     [note, say] = useState(""),
     [query, search] = useState(""),
     [generation, bump] = useState(0);
+  const [busy, working] = useState(false);
   function load(input: string) {
+    if (!input.trim()) return;
     try {
       const { result, skipped } = proposals(input, rows);
+      if (!result.size) {
+        say("No eligible matches. Existing proposals kept.");
+        return;
+      }
       set(result);
+      show("all");
+      search("");
+      skip([]);
+      openGroup(false);
+      working(true);
+      void (repo?.reviewDraft?.write([...result]) ?? Promise.resolve())
+        .catch(() =>
+          say("Preview only. Could not save these proposals on this device."),
+        )
+        .finally(() => working(false));
       pick(new Map());
       bump(generation + 1);
       text("");
@@ -323,7 +418,9 @@ function Workspace({ s, save }: Props) {
           " skipped (edited, missing or ambiguous). Nothing applied.",
       );
     } catch {
-      say("Invalid proposal. No changes made.");
+      say(
+        "Invalid proposal. Existing suggestions kept. Choose a correction JSON file or paste its contents.",
+      );
     }
   }
   const [filter, show] = useState("all");
@@ -341,12 +438,29 @@ function Workspace({ s, save }: Props) {
       : "check";
   };
   const counts = rows.map(status);
+  const ready = rows.flatMap((r) => {
+    const c = groupChange(r, plans.get(r.item.id));
+    return c ? [{ r, c }] : [];
+  });
+  const [index, step] = useState(0);
+  const [exclude, skip] = useState<string[]>([]);
+  const [grouped, openGroup] = useState(false);
+  const eligible = ready.filter(({ c }) => !exclude.includes(c.id));
+
   const list = [...rows].sort(
     (a, b) =>
       Number(!!a.blocked) - Number(!!b.blocked) ||
       Number(plans.has(b.item.id)) - Number(plans.has(a.item.id)) ||
       Number(!!b.issues.length) - Number(!!a.issues.length),
   );
+  const individual = list.filter(
+    (r) =>
+      plans.has(r.item.id) &&
+      !r.blocked &&
+      !ready.some((x) => x.r.item.id === r.item.id) &&
+      r.item.name.toLowerCase().includes(query.toLowerCase()),
+  );
+  const current = Math.min(index, individual.length - 1);
   return (
     <>
       <p>
@@ -354,16 +468,26 @@ function Workspace({ s, save }: Props) {
         especially opened bags. Leave uncertain items unselected. A proposal
         never changes stock by itself.
       </p>
+      {plans.size > 0 && (
+        <small>
+          {rows.filter((r) => plans.has(r.item.id) && !r.blocked).length}{" "}
+          remaining proposals · {ready.length} ready together ·{" "}
+          {rows.filter((r) => plans.has(r.item.id) && !r.blocked).length -
+            ready.length}{" "}
+          need individual review
+        </small>
+      )}
       <details>
         <summary>Load correction JSON</summary>
         <label>
           Proposal file
           <input
-            disabled={!!picked.size}
+            disabled={busy || !!picked.size}
             type="file"
             accept=".json,application/json"
             onChange={async (e) => {
               const file = e.target.files?.[0];
+              e.target.value = "";
               if (file)
                 try {
                   if (file.size > 12000000) throw Error();
@@ -375,24 +499,114 @@ function Workspace({ s, save }: Props) {
           />
         </label>
         <label>
-          Paste proposal
-          <textarea value={raw} onChange={(e) => text(e.target.value)} />
+          Or paste JSON below · files preview automatically
+          <br /> <span>Paste proposal</span>
+          <textarea
+            aria-label="Paste proposal"
+            value={raw}
+            onChange={(e) => text(e.target.value)}
+          />
         </label>
-        <button disabled={!!picked.size} onClick={() => load(raw)}>
+        <button
+          disabled={busy || !!picked.size || !raw.trim()}
+          onClick={() => load(raw)}
+        >
           Preview corrections
         </button>
       </details>
       <p role="status">{note}</p>
+      {ready.length > 0 && !picked.size && (
+        <>
+          <button aria-expanded={grouped} onClick={() => openGroup(!grouped)}>
+            Review together · {ready.length}
+          </button>
+          {grouped && (
+            <section>
+              <p>
+                Check each line. One piece means one listed container when
+                shown. Untick anything uncertain. No stock changes until you
+                confirm.
+              </p>
+              {ready.map(({ r, c }) => (
+                <label key={c.id}>
+                  <input
+                    type="checkbox"
+                    checked={!exclude.includes(c.id)}
+                    onChange={(e) =>
+                      skip(
+                        e.target.checked
+                          ? exclude.filter((x) => x !== c.id)
+                          : [...exclude, c.id],
+                      )
+                    }
+                  />
+                  <span>
+                    {r.item.name} · {r.item.category} → {c.category}
+                    <small>{evidence(r, c)}</small>
+                  </span>
+                </label>
+              ))}
+              <button
+                disabled={!eligible.length || busy}
+                onClick={async () => {
+                  if (
+                    await ask(
+                      "I verified every included count, container and category. Apply " +
+                        eligible.length +
+                        " items? These reviews will be locked.",
+                      "Apply verified group",
+                    )
+                  ) {
+                    if (
+                      await save(
+                        (x) =>
+                          applyReview(
+                            x,
+                            s.revision,
+                            eligible.map((x) => x.c),
+                          ),
+                        "Group saved",
+                      )
+                    ) {
+                      openGroup(false);
+                      skip([]);
+                      say(
+                        eligible.length +
+                          " reviewed. Skipped items are unchanged.",
+                      );
+                    }
+                  }
+                }}
+              >
+                I checked these {eligible.length} items
+              </button>
+            </section>
+          )}
+        </>
+      )}
       <small>
         {rows.filter((r) => !r.blocked).length} pending ·{" "}
         {counts.filter((x) => x === "complete").length} complete ·{" "}
         {counts.filter((x) => x === "locked").length} locked
       </small>
+      {plans.size > 0 && (
+        <button
+          onClick={() => {
+            step(0);
+            show("individual");
+            search("");
+            openGroup(false);
+          }}
+        >
+          Check individually
+        </button>
+      )}
       <label>
         Review filter
         <select value={filter} onChange={(e) => show(e.target.value)}>
           {Object.entries({
             all: "All items",
+            individual: "Remaining individual proposals",
             partial: "Resume partial",
             check: "Needs checking",
             suggested: "Amounts suggested",
@@ -401,7 +615,12 @@ function Workspace({ s, save }: Props) {
           }).map(([k, v]) => (
             <option key={k} value={k}>
               {v} (
-              {k === "all" ? rows.length : counts.filter((x) => x === k).length}
+              {k === "all"
+                ? rows.length
+                : k === "individual"
+                  ? rows.filter((r) => plans.has(r.item.id) && !r.blocked)
+                      .length - ready.length
+                  : counts.filter((x) => x === k).length}
               )
             </option>
           ))}
@@ -412,7 +631,10 @@ function Workspace({ s, save }: Props) {
         aria-label="Find imported item"
         placeholder="Find imported item"
         value={query}
-        onChange={(e) => search(e.target.value)}
+        onChange={(e) => {
+          step(0);
+          search(e.target.value);
+        }}
       />
       {picked.size > 0 && (
         <details>
@@ -456,6 +678,7 @@ function Workspace({ s, save }: Props) {
               ) {
                 pick(new Map());
                 search("");
+                step(0);
                 say(
                   changes.length +
                     " reviewed. Other proposals are still available.",
@@ -466,10 +689,32 @@ function Workspace({ s, save }: Props) {
           Review changes · {picked.size}
         </button>
       </div>
+      {filter === "individual" &&
+        (individual.length ? (
+          <div className="row">
+            <button disabled={current <= 0} onClick={() => step(current - 1)}>
+              Previous
+            </button>
+            <span>
+              {current + 1} / {individual.length}
+            </span>
+            <button
+              disabled={current >= individual.length - 1}
+              onClick={() => step(current + 1)}
+            >
+              Next
+            </button>
+          </div>
+        ) : (
+          <small>No remaining matches</small>
+        ))}
       {list.map((r) => (
         <Entry
+          focused={filter === "individual"}
           hidden={
-            (filter !== "all" && filter !== status(r)) ||
+            (filter === "individual"
+              ? individual[current]?.item.id !== r.item.id
+              : filter !== "all" && filter !== status(r)) ||
             !r.item.name.toLowerCase().includes(query.toLowerCase())
           }
           key={generation + r.item.id + ":" + r.approved.length}

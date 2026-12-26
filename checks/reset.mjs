@@ -38,7 +38,7 @@ try {
     .locator("main > details > summary")
     .filter({ hasText: "Pork chops" })
     .click();
-  await click("Use whole pack · 5 pcs");
+  await click("Use portion · 5 pcs");
   await stock("4 pcs");
   await click("History");
   await click("Reset sample");

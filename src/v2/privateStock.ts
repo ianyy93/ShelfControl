@@ -191,7 +191,12 @@ export type CopyRow = ReturnType<typeof prepare>;
 
 // Keep the private record separate from sample upgrades and cross-tab broadcasts.
 // Identity + revision comparisons happen under the same lock as writes/removal.
-type Snapshot = { schema: 1; generation: string; state: State };
+type Snapshot = {
+  plans?: [string, import("./reconcile").Plan][];
+  schema: 1;
+  generation: string;
+  state: State;
+};
 function transaction(
   change?: (old: Snapshot | undefined) => Snapshot | undefined,
 ): Promise<Snapshot | undefined> {
@@ -268,6 +273,17 @@ export async function openCopy(items?: Item[]) {
   }
   const repo: Repository = {
     label: "PRIVATE COPY · Local",
+    reviewDraft: {
+      read: () => current.plans ?? [],
+      async write(plans) {
+        const saved = await transaction((old) => {
+          verify(old);
+          return { ...old!, plans };
+        });
+        if (saved && current.state.revision === saved.state.revision)
+          current = saved;
+      },
+    },
     subscribe(ok) {
       ok(current.state);
       return () => {};
@@ -275,7 +291,7 @@ export async function openCopy(items?: Item[]) {
     async commit(_key, edit) {
       const saved = await transaction((old) => {
         verify(old);
-        return { ...current, state: edit(structuredClone(current.state)) };
+        return { ...old!, state: edit(structuredClone(current.state)) };
       });
       current = saved!;
       return current.state;

@@ -301,3 +301,72 @@ it("never treats a unitless external quantity as a confirmed stock count", () =>
   });
   expect(() => recordPurchase(sample, draft)).toThrow();
 });
+
+import { groupChange } from "./reconcile";
+import { portions, shortcut, today, convert } from "./domain";
+it("uses container counts as pieces only with explicit review, preserving sizes, ids and originals", () => {
+  const state = copy(tin);
+  const row = reviewRows(state)[0];
+  const c = { ...plan, unit: "pcs", packageLabel: "can" };
+  const p = proposals(json(c), [row]).result.get(row.item.id)!;
+  const change = groupChange(row, p)!;
+  expect(change.amounts).toEqual([5, 5]);
+  expect(convert(1, "can", "pcs")).toBeNull();
+  const out = applyReview(state, state.revision, [change]);
+  const i = out.items[0];
+  expect(
+    i.batches.map((b) => [b.quantity, b.retail?.size, b.packageLabel]),
+  ).toEqual([
+    [5, 425, "can"],
+    [5, 180, "can"],
+  ]);
+  expect(i.batches.map((b) => b.id)).toEqual(row.item.batches.map((b) => b.id));
+  expect(i.legacy).toEqual(row.item.legacy);
+  expect(groupChange(reviewRows(out)[0], p)).toBeUndefined();
+  expect(() => applyReview(out, out.revision, [change])).toThrow();
+  for (const patch of [
+    { isOpened: true },
+    { label: "variable" },
+    { quantity: 0 },
+  ]) {
+    const changed = copy({
+      ...tin,
+      inventoryEntries: tin.inventoryEntries.map((e) => ({ ...e, ...patch })),
+    });
+    expect(groupChange(reviewRows(changed)[0], p)).toBeUndefined();
+  }
+  expect(groupChange(row, { ...p, packageLabel: "bag" })).toBeUndefined();
+});
+it("counts confirmed portions separately from their contents and keeps partial stock together", () => {
+  const state = copy({
+    ...tin,
+    inventoryEntries: [4, 5].map((amount) => ({
+      quantity: 1,
+      unit: "pcs",
+      amount,
+    })),
+    inventoryQuantity: 2,
+  });
+  const i = state.items[0];
+  expect(portions(i, today()).count).toBe(0);
+  const out = applyReview(state, state.revision, [
+    {
+      id: i.id,
+      category: "Meat & Seafood",
+      unit: "pcs",
+      amounts: [4, 5],
+      selected: [true, true],
+      portions: [true, true],
+    },
+  ]);
+  const used = changeBatch(out, i.id, i.batches[1].id, {
+    kind: "consume",
+    quantity: 1,
+  }).items[0];
+  expect(portions(used, today())).toMatchObject({ count: 2, amount: 8 });
+  expect(shortcut(used, used.batches[1])?.quantity).toBe(4);
+  used.batches[1].pending = i.id;
+  expect(portions(used, today()).amount).toBe(4);
+  used.batches[0].expires = "2000-01-01";
+  expect(portions(used, today()).count).toBe(0);
+});

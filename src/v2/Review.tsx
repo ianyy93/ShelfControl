@@ -76,6 +76,7 @@ import {
   receiptKey,
   receiptIssues,
   readiness,
+  portions,
   usable,
   assistant,
   id,
@@ -439,7 +440,7 @@ export default function Review({
               {endCopy && (
                 <>
                   <h2>Private copy · this browser</h2>
-                  <StockReview s={s} save={save} />
+                  <StockReview s={s} save={save} repo={repo} />
                   <p>
                     Saved locally in this browser. Nothing syncs to your
                     household.
@@ -1044,6 +1045,14 @@ function SuggestionSettings({
 }
 
 function available(i: Item) {
+  const p = portions(i, today());
+  if (
+    p.all &&
+    i.batches.every(
+      (b) => usable(b, today()) && !b.pending && b.quantity !== null,
+    )
+  )
+    return p.label + " (" + p.amount + " " + i.unit + ")";
   if (
     i.batches.some(
       (b) => b.pending || !usable(b, today()) || b.quantity === null,
@@ -1370,6 +1379,7 @@ function Inventory({
       {rows.map(
         ({ item: i, shown, heading, status, warning, unresolved }, index) => {
           const a = stock({ ...i, batches: shown });
+          const prepared = portions({ ...i, batches: shown }, day);
           const pick = shown.length === 1 ? shown[0] : undefined;
           const quick =
             pick &&
@@ -1392,7 +1402,19 @@ function Inventory({
                         "Needs review"
                       ) : (
                         <>
-                          {fmt(a.quantity)} {displayUnit(a.quantity, i.unit)}
+                          {prepared.all && prepared.label + " ("}
+                          <span>
+                            {fmt(prepared.all ? prepared.amount : a.quantity)}{" "}
+                            {displayUnit(
+                              prepared.all ? prepared.amount : a.quantity,
+                              i.unit,
+                            )}
+                          </span>
+                          {prepared.all
+                            ? ")"
+                            : prepared.count > 0
+                              ? " · " + prepared.label + " prepared"
+                              : ""}
                           {a.unknown > 0 && " + unknown"}
                         </>
                       )}
@@ -1469,6 +1491,11 @@ function Inventory({
                         {(b.legacy as { isOpened?: boolean } | undefined)
                           ?.isOpened === true && "Opened · "}
                         {b.pending && "Pending · "}
+                        {b.prepared &&
+                          !b.pending &&
+                          i.unit !== "portion" &&
+                          "One portion · "}
+                        {b.packageLabel && "1 pc = 1 " + b.packageLabel + " · "}
                         {b.cost !== undefined && (
                           <>
                             Average ≈ {b.currency}{" "}
@@ -1707,7 +1734,7 @@ function Inventory({
                                 name="prepared"
                                 defaultChecked={b.prepared}
                               />{" "}
-                              One prepared pack
+                              One prepared portion
                             </label>
                           )}
                           <label>
@@ -2100,7 +2127,14 @@ export function PurchaseForm({
           const options =
             external || !existing || l.code ? candidates(s, p.store, l) : [];
           const pack =
-            p.source === "manual" && unit(l.inventoryUnit) === "pack";
+            p.source === "manual" &&
+            (unit(l.inventoryUnit) === "pack" ||
+              (unit(l.inventoryUnit) === "pcs" &&
+                ((!l.sameAsStock && l.purchaseUnit === "bag") ||
+                  l.category === "Noodles & Dry Staples" ||
+                  s.purchases.some((x) =>
+                    x.lines.some((y) => y.itemId === l.itemId && y.packsPerBag),
+                  ))));
           const last =
             p.source === "manual" &&
             existing &&
@@ -2182,8 +2216,9 @@ export function PurchaseForm({
                               retail,
                               prepared: false,
                               pending: undefined,
-                              packsPerBag:
-                                i.unit === "pack" ? l.packsPerBag : undefined,
+                              packsPerBag: ["pcs", "pack"].includes(i.unit)
+                                ? l.packsPerBag
+                                : undefined,
                             });
                           }}
                         >
@@ -2275,6 +2310,7 @@ export function PurchaseForm({
                     <label>
                       Inventory unit
                       <UnitSelect
+                        stock
                         required
 
                         value={l.inventoryUnit}
@@ -2293,6 +2329,12 @@ export function PurchaseForm({
                         }
                       />
                     </label>
+                  )}
+                  {!existing && l.inventoryUnit === "pcs" && (
+                    <small>
+                      1 pc = one item, such as a can or individual noodle pack.
+                      Enter retail bags separately.
+                    </small>
                   )}
                   {!existing && (
                     <Action
@@ -2363,7 +2405,9 @@ export function PurchaseForm({
                               />
                             </label>
                             <label>
-                              Packs per bag
+                              {l.inventoryUnit === "pcs"
+                                ? "Pieces per bag"
+                                : "Packs per bag"}
                               <input
                                 type="number"
                                 min="1"
@@ -2387,7 +2431,9 @@ export function PurchaseForm({
                                 l.packsPerBag +
                                 " = " +
                                 l.inventoryQuantity +
-                                " individual packs"
+                                (l.inventoryUnit === "pcs"
+                                  ? " pcs"
+                                  : " individual packs")
                               : "Enter the actual total below or leave it unknown."}
                           </p>
                           {l.packsPerBag !== undefined && (
@@ -2407,7 +2453,9 @@ export function PurchaseForm({
                               })
                             }
                           >
-                            Individual packs
+                            {l.inventoryUnit === "pcs"
+                              ? "Individual pieces"
+                              : "Individual packs"}
                           </button>
                           {related.length > 1 && related.at(-1) === l && (
                             <p aria-live="polite">
@@ -2416,7 +2464,9 @@ export function PurchaseForm({
                                 (n, row) => n + (row.inventoryQuantity ?? 0),
                                 0,
                               )}{" "}
-                              packs total
+                              {l.inventoryUnit === "pcs"
+                                ? "pcs total"
+                                : "packs total"}
                               {related.some(
                                 (row) => row.inventoryQuantity === null,
                               ) && " + unknown"}
@@ -2601,7 +2651,7 @@ export function PurchaseForm({
                         checked={!!l.prepared}
                         onChange={(e) => patch({ prepared: e.target.checked })}
                       />{" "}
-                      Already one prepared pack
+                      Already one prepared portion
                     </label>
                   )}
                 <details>

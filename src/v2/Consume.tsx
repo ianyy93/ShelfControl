@@ -32,7 +32,7 @@ export function Action({
             )
           }
         >
-          <option value="whole">Whole selected prepared pack</option>
+          <option value="whole">Whole selected portion</option>
           <option value="fixed">Fixed amount</option>
           <option value="manual">Enter each time</option>
         </select>
@@ -90,7 +90,7 @@ export function Setting({
         {typeof current === "number"
           ? current + " " + i.unit
           : current === "whole"
-            ? "whole prepared pack"
+            ? "whole prepared portion"
             : "manual"}
       </summary>
       <form
@@ -107,7 +107,7 @@ export function Setting({
         <Action value={value} u={i.unit} onChange={set} />
         {tip !== undefined && tip !== current && (
           <button type="button" onClick={() => set(tip)}>
-            Try usual · {tip === "whole" ? "whole pack" : tip + " " + i.unit}
+            Try usual · {tip === "whole" ? "whole portion" : tip + " " + i.unit}
           </button>
         )}
         <button>Save default</button>
@@ -123,6 +123,7 @@ export function ListUnit({ category }: { category: Category }) {
       <label>
         Inventory unit
         <UnitSelect
+          stock
           name="unit"
 
           required

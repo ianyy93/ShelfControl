@@ -61,17 +61,17 @@ for (const engine of [chromium, webkit]) {
       await click("Inventory");
       await act("Pork chops");
       const menu = p.locator(".daily");
-      assert.equal(await menu.getByText(/Use whole pack/).count(), 2);
+      assert.equal(await menu.getByText(/Use portion/).count(), 2);
       await fit();
       if (process.env.CAPTURE && width < 500)
         await p.screenshot({ path: "/tmp/" + engine.name() + "-daily.png" });
       await menu
-        .getByText(/Use whole pack · 4/)
+        .getByText(/Use portion · 4/)
         .first()
         .click();
       await click("Cancel");
       await menu
-        .getByText(/Use whole pack · 5/)
+        .getByText(/Use portion · 5/)
         .first()
         .click();
       await click("Confirm use");

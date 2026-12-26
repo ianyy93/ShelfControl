@@ -8,6 +8,10 @@ export type RepoError = Error & {
   stage?: "read" | "commit";
 };
 export type Repository = {
+  reviewDraft?: {
+    read: () => [string, import("./reconcile").Plan][];
+    write: (plans: [string, import("./reconcile").Plan][]) => Promise<void>;
+  };
   label: string;
   subscribe: (
     ok: (s: State) => void,

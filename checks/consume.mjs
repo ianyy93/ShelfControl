@@ -29,9 +29,9 @@ try {
   await click("Inventory");
   await p.getByLabel("Show out of stock").check();
   const pork = await expand("Pork chops");
-  await click("Use whole pack · 5 pcs", pork);
+  await click("Use portion · 5 pcs", pork);
   await total(pork, "4 pcs");
-  await click("Use whole pack · 4 pcs", pork);
+  await click("Use portion · 4 pcs", pork);
   await total(pork, "0 pcs");
   const carrots = await expand("Carrots");
   await click("Use 1 pc", carrots);
@@ -72,7 +72,7 @@ try {
   await click("Inventory");
   const grain = await expand("Purple millet");
   await total(grain, "600 g");
-  await click("Use whole pack · 200 g", grain);
+  await click("Use portion · 200 g", grain);
   await total(grain, "400 g");
   await fill("Amount (g)", "50", grain);
   await click("Consume", grain);

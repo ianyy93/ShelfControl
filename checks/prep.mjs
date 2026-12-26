@@ -74,9 +74,9 @@ try {
     .locator("main > details")
     .filter({ has: p.locator("summary").filter({ hasText: "Wagyu" }) });
   await meat.locator(":scope > summary").click();
-  await click("Use whole pack · 300 g", meat);
+  await click("Use portion · 300 g", meat);
   await p.getByText("500 g", { exact: true }).waitFor();
-  await click("Use whole pack · 250 g", meat);
+  await click("Use portion · 250 g", meat);
   await meat
     .locator(":scope > summary")
     .getByText("250 g", { exact: true })

@@ -49,6 +49,11 @@ try {
     .waitFor();
   await click(q, "Inventory");
   await q.locator("summary").filter({ hasText: "Carrots" }).first().click();
+  const group = q
+    .locator("details.size-group")
+    .filter({ hasText: /Average ≈ CAD 0.90/ })
+    .first();
+  if (await group.count()) await group.locator("summary").first().click();
   await q
     .getByText(/Average ≈ CAD 0.90/)
     .first()
@@ -124,7 +129,7 @@ try {
       .locator("main > details")
       .filter({ has: page.locator("summary").filter({ hasText: name }) });
   await batch(q).locator(":scope > summary").click();
-  await click(batch(q), "Use whole pack · 5 pcs");
+  await click(batch(q), "Use portion · 5 pcs");
   await batch(p)
     .locator(":scope > summary")
     .getByText("4 pcs", { exact: true })

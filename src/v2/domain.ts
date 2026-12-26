@@ -29,6 +29,7 @@ export type Product = {
 };
 export type Batch = {
   retail?: Retail;
+  packageLabel?: string;
   prepared?: boolean;
   lineId?: string;
   pending?: string;
@@ -293,6 +294,19 @@ export function defaultPolicy(c: Category): Policy {
 }
 export function usable(b: Batch, on: string) {
   return !b.expires || b.expires >= on;
+}
+export function portions(i: Item, on: string) {
+  const ready = i.batches.filter(
+    (b) => !b.pending && usable(b, on) && b.quantity !== null && b.quantity > 0,
+  );
+  const prepared = ready.filter((b) => b.prepared && i.unit !== "portion");
+  const count = prepared.length;
+  return {
+    count,
+    all: count > 0 && ready.length === count,
+    amount: Number(prepared.reduce((a, b) => a + b.quantity!, 0).toFixed(6)),
+    label: count + " portion" + (count === 1 ? "" : "s"),
+  };
 }
 export function readiness(i: Item, on = today()) {
   const expired = i.batches.filter((b) => !usable(b, on)),
@@ -631,7 +645,7 @@ export function validatePurchase(p: Purchase, s: State) {
         s.items.some((i) => i.id === l.pending),
       "Choose processing destination",
     );
-    if (unit(l.inventoryUnit) === "pack") {
+    if (unit(l.inventoryUnit) === "pack" || l.packsPerBag !== undefined) {
       assert(
         l.inventoryQuantity === null ||
           Number.isSafeInteger(l.inventoryQuantity),
@@ -645,7 +659,7 @@ export function validatePurchase(p: Purchase, s: State) {
     }
     if (l.packsPerBag !== undefined) {
       assert(
-        unit(l.inventoryUnit) === "pack" &&
+        ["pcs", "pack"].includes(unit(l.inventoryUnit)) &&
           unit(l.purchaseUnit) === "bag" &&
           Number.isSafeInteger(l.packsPerBag) &&
           l.packsPerBag > 0 &&
@@ -1583,7 +1597,7 @@ export function shortcut(i: Item, b: Batch) {
     return b.prepared
       ? {
           quantity: b.quantity,
-          text: "Use whole pack · " + b.quantity + " " + i.unit,
+          text: "Use portion · " + b.quantity + " " + i.unit,
         }
       : undefined;
   if (action <= b.quantity)

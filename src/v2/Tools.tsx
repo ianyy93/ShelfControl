@@ -548,7 +548,7 @@ export function Units({ save, i, s }: Props & { i: Item }) {
       >
         <label>
           New unit
-          <UnitSelect name="unit" required />
+          <UnitSelect stock name="unit" required />
         </label>
         <button>Review change</button>
       </form>

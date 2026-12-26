@@ -145,6 +145,8 @@ function Editor({
             <label>
               Target unit
               <UnitSelect
+                stock
+                legacy
                 required={active}
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
