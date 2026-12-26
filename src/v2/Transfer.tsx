@@ -1,3 +1,7 @@
+import { VariantInput, retailText } from "./Variants";
+import { ask } from "./Controls";
+import type { Retail } from "./domain";
+import { foundStock } from "./portable";
 import { useState } from "react";
 import type { Edit, State } from "./domain";
 import { inspect, pack, type Portable, countBatch } from "./portable";
@@ -16,15 +20,27 @@ export function Transfer({
   const [file, set] = useState<Portable>(),
     [note, msg] = useState(""),
     [loc, choose] = useState("");
+  const [drafts, update] = useState<
+    Record<string, { value: string; stamp: string; failed?: boolean }>
+  >({});
+  const [selected, pick] = useState(""),
+    [variant, change] = useState<Retail>(),
+    [warning, warn] = useState("");
+  const item = s.items.find((i) => i.id === selected);
   const rows = s.items.flatMap((i) =>
     i.batches
-      .filter((b) => b.location === loc && !b.pending)
+      .filter((b) => (b.location || "Unassigned") === loc && !b.pending)
       .map((b) => ({ i, b })),
   );
   const done = new Set<string>();
   for (const e of s.events ?? [])
     if (typeof e.batchId === "string") {
-      if ((e.op as { kind?: string })?.kind === "physical") done.add(e.batchId);
+      if (
+        ["physical", "found"].includes(
+          String((e.op as { kind?: string })?.kind),
+        )
+      )
+        done.add(e.batchId);
       else done.delete(e.batchId);
     } else if (e.source) done.delete((e.before as { id: string }).id);
   const filled = rows.filter((x) => done.has(x.b.id));
@@ -152,63 +168,259 @@ export function Transfer({
               <option value="">Choose location</option>
               {[
                 ...new Set(
-                  s.items.flatMap((i) => i.batches.map((b) => b.location)),
+                  s.items.flatMap((i) =>
+                    i.batches.map((b) => b.location || "Unassigned"),
+                  ),
                 ),
               ].map((l) => (
                 <option key={l}>{l}</option>
               ))}
             </select>
           </label>
+          <details>
+            <summary>Record found stock</summary>
+            <p>
+              For an additional batch only. If already listed, update its count
+              below. No purchase or price will be added.
+            </p>
+            <label>
+              Existing item
+              <select
+                value={selected}
+                onChange={(e) => {
+                  pick(e.target.value);
+                  change(undefined);
+                  warn("");
+                }}
+              >
+                <option value="">Choose item</option>
+                {[...s.items]
+                  .sort((a, b) => a.name.localeCompare(b.name))
+                  .map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.name} · {i.category} · {i.unit}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            {item && (
+              <form
+                key={item.id}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const f = new FormData(e.currentTarget);
+                  const data = {
+                    item: item.id,
+                    unit: item.unit,
+                    quantity: Number(f.get("quantity")),
+                    location: String(f.get("location")).trim(),
+                    label: String(f.get("label")),
+                    expires: String(f.get("expiry")),
+                    retail: variant,
+                  };
+                  try {
+                    foundStock(s, s.revision, data);
+                  } catch {
+                    warn("Check quantity, unit, variant and location.");
+                    return;
+                  }
+                  if (
+                    !(await ask(
+                      "Add a separate batch of " +
+                        item.name +
+                        " · " +
+                        (retailText(variant) || "Unspecified variant") +
+                        " · " +
+                        data.quantity +
+                        " " +
+                        item.unit +
+                        " at " +
+                        data.location +
+                        " " +
+                        data.label +
+                        " " +
+                        data.expires +
+                        "?",
+                      "Confirm found stock",
+                    ))
+                  )
+                    return;
+                  if (
+                    await save(
+                      Object.assign(
+                        (x: State) => foundStock(x, s.revision, data),
+                        {
+                          special: {
+                            kind: "found",
+                            revision: s.revision,
+                            data,
+                          },
+                        },
+                      ),
+                      "Found stock saved",
+                    )
+                  ) {
+                    pick("");
+                    change(undefined);
+                    choose(data.location);
+                    warn("");
+                  } else
+                    warn(
+                      "Check shared history and location before confirming again.",
+                    );
+                }}
+              >
+                <VariantInput
+                  s={s}
+                  l={{
+                    itemId: item.id,
+                    inventoryUnit: item.unit,
+                    retail: variant,
+                  }}
+                  patch={(v) => change(v.retail)}
+                />
+                <label>
+                  Found amount ({item.unit})
+                  <input
+                    required
+                    name="quantity"
+                    type="number"
+                    min="0"
+                    step="any"
+                  />
+                </label>
+                <label>
+                  Found location
+                  <input required name="location" defaultValue={loc} />
+                </label>
+                <label>
+                  Batch label
+                  <input name="label" />
+                </label>
+                <label>
+                  Optional expiry
+                  <input type="date" name="expiry" />
+                </label>
+                <button>Review found stock</button>
+                <p role="status">{warning}</p>
+              </form>
+            )}
+          </details>
+          {Object.keys(drafts).some((k) => !rows.some((r) => r.b.id === k)) && (
+            <p role="status">
+              Unsaved counts outside this location. Check for moved or removed
+              batches.
+            </p>
+          )}
           {loc && (
             <>
               <p>
-                {filled.length}/{rows.length} counted ·{" "}
+                Listed batches counted · {filled.length}/{rows.length} ·{" "}
                 {filled.filter((x) => x.b.quantity === 0).length} verified zero
                 · {rows.filter((x) => x.b.quantity === null).length} unknown.
                 Pending preparation excluded. Counts persist across visits.
               </p>
-              {rows.map(({ i, b }) => (
-                <form
-                  key={b.id + "-" + s.revision}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const n = Number(
-                      new FormData(e.currentTarget).get("amount"),
-                    );
-                    void save(
-                      Object.assign(
-                        (x: State) => countBatch(x, i.id, b.id, n, s.revision),
-                        {
-                          special: {
-                            kind: "physical",
-                            item: i.id,
-                            batch: b.id,
-                            quantity: n,
-                            revision: s.revision,
+              {rows.map(({ i, b }) => {
+                const d = drafts[b.id],
+                  stamp = JSON.stringify([
+                    i.unit,
+                    b,
+                    s.events?.filter(
+                      (e) =>
+                        e.batchId === b.id ||
+                        (e.before as { id?: string })?.id === b.id,
+                    ).length ?? 0,
+                  ]);
+                const stale = d && (d.failed || d.stamp !== stamp);
+                return (
+                  <form
+                    key={b.id}
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!d?.value) return;
+                      if (
+                        stale &&
+                        !(await ask(
+                          "Check " +
+                            i.name +
+                            " at " +
+                            loc +
+                            ". Current quantity " +
+                            (b.quantity ?? "unknown") +
+                            " → " +
+                            d.value +
+                            " " +
+                            i.unit +
+                            "?",
+                          "Confirm updated count",
+                        ))
+                      )
+                        return;
+                      const n = Number(d.value);
+                      const ok = await save(
+                        Object.assign(
+                          (x: State) =>
+                            countBatch(x, i.id, b.id, n, s.revision),
+                          {
+                            special: {
+                              kind: "physical",
+                              item: i.id,
+                              batch: b.id,
+                              quantity: n,
+                              revision: s.revision,
+                            },
                           },
-                        },
-                      ),
-                      "Count saved",
-                    );
-                  }}
-                >
-                  <label>
-                    {i.name} · {b.label} {b.retail?.brand} {b.retail?.size}{" "}
-                    {b.retail?.unit} {b.expires} ·{" "}
-                    {done.has(b.id) ? "Counted" : "Recorded"}{" "}
-                    {b.quantity ?? "Unknown"} {i.unit}
-                    <input
-                      name="amount"
-                      required
-                      type="number"
-                      min="0"
-                      step="any"
-                      placeholder="Actual amount including 0"
-                    />
-                  </label>
-                  <button>Save count</button>
-                </form>
-              ))}
+                        ),
+                        "Count saved",
+                      );
+                      update((old) => {
+                        if (old[b.id] !== d) return old;
+                        const next = { ...old };
+                        if (ok) delete next[b.id];
+                        else next[b.id] = { ...d, failed: true };
+                        return next;
+                      });
+                    }}
+                  >
+                    <label>
+                      {i.name} · {b.label} {b.retail?.brand} {b.retail?.size}{" "}
+                      {b.retail?.unit} {b.expires} ·{" "}
+                      {done.has(b.id) ? "Counted" : "Recorded"}{" "}
+                      {b.quantity ?? "Unknown"} {i.unit}
+                      <input
+                        name="amount"
+                        value={d?.value ?? ""}
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          update((old) => {
+                            const next = { ...old };
+                            if (value)
+                              next[b.id] = {
+                                ...old[b.id],
+                                value,
+                                stamp: old[b.id]?.stamp ?? stamp,
+                              };
+                            else delete next[b.id];
+                            return next;
+                          });
+                        }}
+                        required
+                        type="number"
+                        min="0"
+                        step="any"
+                        placeholder="Actual amount including 0"
+                      />
+                    </label>
+                    {stale && (
+                      <p role="alert">
+                        Batch changed or save unconfirmed. Check the current
+                        count and history before saving.
+                      </p>
+                    )}
+                    <button>{stale ? "Review count" : "Save count"}</button>
+                  </form>
+                );
+              })}
             </>
           )}
         </details>

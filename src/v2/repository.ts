@@ -426,7 +426,7 @@ export function household(
           edit as Edit & {
             special?: {
               revision: number;
-              kind: "physical" | "transfer";
+              kind: "physical" | "transfer" | "found";
               item?: string;
             };
           }

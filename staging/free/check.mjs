@@ -400,7 +400,6 @@ try {
       .bind(path, JSON.stringify(value))
       .run();
   }
-  house = "legacy";
   house = (await call("create", { name: "Transfer" })).house;
   const invitation = await call("invite", { target: "tester2" });
   await call("join", { token: invitation.token }, "tester2");
@@ -486,6 +485,30 @@ try {
   console.log(
     "PASS owner only, destination, shared count zero, stale and replay",
   );
+  const found = {
+    key: "found",
+    revision: 2,
+    command: {
+      kind: "found",
+      revision: 2,
+      data: {
+        item: "i0",
+        unit: "pcs",
+        location: "Freezer",
+        label: "Extra",
+        quantity: 2,
+        retail: { brand: "Demo" },
+      },
+    },
+  };
+  await call("commit", found, "tester2");
+  const replay = await call("commit", found, "tester2");
+  assert.deepEqual(
+    replay.items[0].batches.map((b) => b.quantity),
+    [0, 2],
+  );
+  assert.equal(replay.purchases.length, 0);
+  console.log("PASS found stock replay and verified zero");
   house = "legacy";
   for (const mode of ["dry", "apply", "apply", "rollback", "resume"]) {
     assert.equal(

@@ -256,6 +256,19 @@ export async function inspect(file: Portable) {
   for (const t of s.targets ?? [])
     ok(t.except.every((k) => ids.has(k)) && (t.mode !== "stock" || t.unit));
   for (const e of s.events ?? []) {
+    const op = e.op as { kind?: string; batch?: unknown };
+    if (op?.kind === "found") {
+      const b = batch.parse(op.batch);
+      ok(
+        validDate(String(e.date)) &&
+          ids.has(String(e.itemId)) &&
+          e.batchId === b.id &&
+          !!b.quantity &&
+          !b.purchaseId &&
+          b.cost === undefined,
+      );
+      continue;
+    }
     ok(validDate(String(e.date)) && batch.safeParse(e.before).success);
     if (e.source)
       ok(
@@ -351,6 +364,59 @@ export function countBatch(
       n +
       " " +
       i.unit,
+  });
+  return out;
+}
+
+const discovery = z
+  .object({
+    item: key,
+    unit,
+    quantity: num.positive(),
+    location: str.trim().min(1).max(120),
+    label: str.trim().max(120),
+    expires: optionalDate,
+    retail,
+  })
+  .strict();
+export function foundStock(s: State, revision: number, input: unknown) {
+  const d = discovery.parse(input);
+  const out = structuredClone(s),
+    i = out.items.find((x) => x.id === d.item);
+  ok(revision === s.revision && i && i.unit === d.unit);
+  checkRetail(d.retail);
+  const b = {
+    id: id(),
+    quantity: d.quantity,
+    location: d.location,
+    label: d.label,
+    expires: d.expires || undefined,
+    retail: d.retail,
+    tags: [],
+  };
+  i.batches.push(b);
+  out.revision++;
+  (out.events ??= []).push({
+    date: today(),
+    itemId: i.id,
+    batchId: b.id,
+    stockUnit: i.unit,
+    op: { kind: "found", batch: structuredClone(b) },
+  });
+  out.history.push({
+    id: id(),
+    date: today(),
+    description:
+      "Found stock · " +
+      i.name +
+      " · " +
+      b.location +
+      " · " +
+      b.quantity +
+      " " +
+      i.unit +
+      " · " +
+      b.label,
   });
   return out;
 }

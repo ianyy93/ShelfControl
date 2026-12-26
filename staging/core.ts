@@ -1,4 +1,4 @@
-import { seedEmpty, countBatch } from "../src/v2/portable";
+import { seedEmpty, foundStock, countBatch } from "../src/v2/portable";
 import type {
   Firestore,
   DocumentReference,
@@ -232,6 +232,8 @@ export async function handle(
             body.revision === 0,
         );
         next = await seedEmpty(state, cmd.file);
+      } else if (cmd.kind === "found") {
+        next = foundStock(state, cmd.revision, cmd.data);
       } else if (cmd.kind === "physical") {
         next = countBatch(
           state,

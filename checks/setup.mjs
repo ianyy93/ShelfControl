@@ -63,7 +63,8 @@ for (const engine of [chromium, webkit]) {
                   unit: k === 3 ? "pcs" : "g",
                   amount: k === 3 ? 1 : 320,
                   isOpened: k === 1,
-                  location: "Shelf",
+                  location:
+                    k === 3 ? "Pantry" : k === 1 ? "Unassigned" : "Freezer",
                 },
               ],
       }),
@@ -209,16 +210,90 @@ for (const engine of [chromium, webkit]) {
         await click("Count by location", page);
         await page
           .getByRole("combobox", { name: "Count location" })
-          .selectOption("Shelf");
+          .selectOption(page === a ? "Pantry" : "Freezer");
       }
       const row = (page) =>
         page.locator("form").filter({ hasText: "Mock cans" }).first();
+      const pantry = a
+        .locator("form")
+        .filter({ hasText: "Edited cans" })
+        .first();
+      await pantry.locator("input").fill("8");
       await row(other).locator("input").fill("0");
       await click("Save count", row(other));
+      await a
+        .getByText(/Counted Mock cans/)
+        .first()
+        .waitFor({ state: "attached" });
+      assert.equal(await pantry.locator("input").inputValue(), "8");
+      await a
+        .getByRole("combobox", { name: "Count location" })
+        .selectOption("Freezer");
       await row(a)
         .getByText(/Counted 0 pcs/)
         .waitFor();
       console.log("PASS interrupted import retry and second device count");
+      const qty = row(a).locator("input");
+      await qty.fill("6");
+      let release, signal;
+      const held = new Promise((r) => (release = r)),
+        arrived = new Promise((r) => (signal = r));
+      let conflict;
+      await a.route("**/api/household", async (route) => {
+        if (
+          route.request().postDataJSON()?.command?.kind !== "physical" ||
+          conflict
+        )
+          return route.fallback();
+        signal();
+        await held;
+        const response = await route.fetch();
+        conflict = response.status();
+        return route.fulfill({ response });
+      });
+      await click("Save count", row(a));
+      await arrived;
+      await row(other).locator("input").fill("4");
+      await click("Save count", row(other));
+      await row(other)
+        .getByText(/Counted 4 pcs/)
+        .waitFor();
+      release();
+      await row(a).getByText("Review count").waitFor();
+      await a.waitForTimeout(600);
+      assert.equal(conflict, 409);
+      assert.equal(await qty.inputValue(), "6");
+      await click("Review count", row(a));
+      await click("Cancel", a.locator("dialog"));
+      assert.equal(await qty.inputValue(), "6");
+      await click("Review count", row(a));
+      await click("Confirm updated count", a);
+      await row(other)
+        .getByText(/Counted 6 pcs/)
+        .waitFor();
+      await a
+        .getByRole("combobox", { name: "Count location" })
+        .selectOption("Unassigned");
+      await a.getByText(/Listed batches counted · 0\/1/).waitFor();
+      await click("Record found stock", a);
+      const form = a.locator("form").filter({ hasText: "Review found stock" });
+      const picker = a.getByRole("combobox", { name: "Existing item" });
+      await picker.selectOption({ index: 1 });
+      await form.getByText(/Brand & size/).click();
+      await form.getByLabel("Brand", { exact: true }).fill("Trial Brand");
+      await form.locator("[name=quantity]").fill("2");
+      await form.locator("[name=location]").fill("Freezer");
+      await form.locator("[name=expiry]").fill("2029-02-01");
+      await click("Review found stock", form);
+      await click("Confirm found stock", a);
+      await other.getByText(/Listed batches counted · 2\/2/).waitFor();
+      await other
+        .getByText(/Trial Brand.*2029-02-01.*Counted 2 pcs/)
+        .first()
+        .waitFor();
+      console.log(
+        "PASS remote draft, real 409, reconfirm, unassigned and found variant sync",
+      );
     }
     console.log(engine.name(), "setup OK");
   } finally {

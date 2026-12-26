@@ -65,7 +65,7 @@ export function VariantInput({
   patch,
 }: {
   s: State;
-  l: PurchaseLine;
+  l: Pick<PurchaseLine, "retail" | "itemId" | "inventoryUnit" | "code">;
   patch: (x: Partial<PurchaseLine>) => void;
 }) {
   const v = l.retail,
