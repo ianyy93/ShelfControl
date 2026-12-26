@@ -144,6 +144,82 @@ for (const engine of [chromium, webkit]) {
       .waitFor({ state: "hidden" });
     await p.waitForTimeout(500);
     assert.equal((await snapshot()).items[1].batches[0].quantity, 0);
+    await click("History");
+    await click("Inventory transfer");
+    const downloading = p.waitForEvent("download");
+    await click("Export current inventory");
+    const path = await (await downloading).path();
+    await label("Preview saved inventory").setInputFiles(path);
+    await p.getByText(/Read-only copy · 4 items/).waitFor();
+    assert.deepEqual(
+      (await snapshot()).items,
+      saved.items.map((i, j) =>
+        j === 1
+          ? { ...i, batches: i.batches.map((b) => ({ ...b, quantity: 0 })) }
+          : i,
+      ),
+    );
+    if (process.env.TEST_SHARED && engine === chromium) {
+      const enter = async (who) => {
+        const page = await b.newPage({
+          viewport: { width: 375, height: 812 },
+          isMobile: true,
+        });
+        page.setDefaultTimeout(15000);
+        await page.goto("http://localhost:4181/");
+        await click("Enter as " + who, page);
+        await click("Household access", page);
+        return page;
+      };
+      const a = await enter("alice");
+      await label("New household name", a).fill("Transfer test");
+      await click("Create household", a);
+      const ticket = a.locator("details output").first();
+      await ticket.filter({ hasText: /\S/ }).waitFor();
+      const house = await ticket.innerText();
+      await label("Household", a).selectOption(house);
+      await label("Member ID", a).fill("bob");
+      await click("Invite", a);
+      await ticket.filter({ hasNotText: house }).waitFor();
+      const token = await ticket.innerText();
+      const other = await enter("bob");
+      await label("Household ID", other).fill(house);
+      await label("Invitation token", other).fill(token);
+      await click("Join", other);
+      await label("Household", other).selectOption(house);
+      for (const page of [a, other]) await click("History", page);
+      await click("Inventory transfer", a);
+      await label("Preview saved inventory", a).setInputFiles(path);
+      let interrupted = false;
+      await a.route("**/api/household", async (route) => {
+        if (
+          !interrupted &&
+          route.request().postDataJSON()?.command?.kind === "transfer"
+        ) {
+          interrupted = true;
+          const r = await route.fetch();
+          assert.equal(r.status(), 200);
+          return route.abort();
+        }
+        return route.continue();
+      });
+      await click("Confirm import into this household", a);
+      await click("Retry same action", a);
+      for (const page of [a, other]) {
+        await click("Count by location", page);
+        await page
+          .getByRole("combobox", { name: "Count location" })
+          .selectOption("Shelf");
+      }
+      const row = (page) =>
+        page.locator("form").filter({ hasText: "Mock cans" }).first();
+      await row(other).locator("input").fill("0");
+      await click("Save count", row(other));
+      await row(a)
+        .getByText(/Counted 0 pcs/)
+        .waitFor();
+      console.log("PASS interrupted import retry and second device count");
+    }
     console.log(engine.name(), "setup OK");
   } finally {
     await b.close();

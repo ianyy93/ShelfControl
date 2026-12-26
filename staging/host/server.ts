@@ -82,7 +82,7 @@ export function gateway(
         const list = req.get("X-Household") || "";
         if (scan) await handle(db, token.uid, list, { action: "authorize" });
         res.locals.uid = token.uid;
-        express.json({ limit: scan ? 8100000 : 200000, inflate: false })(
+        express.json({ limit: scan ? 8100000 : 800000, inflate: false })(
           req,
           res,
           next,

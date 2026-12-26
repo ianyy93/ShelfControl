@@ -132,7 +132,7 @@ export function gateway(verify) {
         )
           return deny(403);
         if (
-          Number(h.get("Content-Length")) > 200000 ||
+          Number(h.get("Content-Length")) > 800000 ||
           h.has("Content-Encoding")
         )
           return deny(413);
@@ -154,7 +154,7 @@ export function gateway(verify) {
         counts.set(uid, used);
         if (used > 60) return deny(429);
         if (!req.body) return deny(400);
-        const bytes = new Uint8Array(200000);
+        const bytes = new Uint8Array(800000);
         let n = 0;
         for await (const part of req.body) {
           if (n + part.length > bytes.length) return deny(413);
@@ -162,6 +162,7 @@ export function gateway(verify) {
           n += part.length;
         }
         const body = JSON.parse(new TextDecoder().decode(bytes.subarray(0, n)));
+        if (n > 200000 && body?.command?.kind !== "transfer") return deny(413);
         if (!body || typeof body.action !== "string" || Array.isArray(body))
           return deny(400);
         if (body.action === "lists") {

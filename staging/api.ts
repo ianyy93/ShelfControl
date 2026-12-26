@@ -23,7 +23,7 @@ createServer(async (req, res) => {
     const chunks = [];
     for await (const part of req) {
       size += part.length;
-      assert(size <= (scan ? 8100000 : 200000));
+      assert(size <= (scan ? 8100000 : 800000));
       chunks.push(part);
     }
     const body = JSON.parse(Buffer.concat(chunks).toString());

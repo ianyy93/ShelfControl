@@ -8,6 +8,8 @@ export type RepoError = Error & {
   stage?: "read" | "commit";
 };
 export type Repository = {
+  house?: string;
+  savedCopy?: () => Promise<State>;
   reviewDraft?: {
     read: () => [string, import("./reconcile").Plan][];
     write: (plans: [string, import("./reconcile").Plan][]) => Promise<void>;
@@ -287,6 +289,7 @@ export function household(
   };
   return {
     label,
+    house: list,
     refresh: () => read(),
     clearPending(key?: string) {
       if (key) recent.delete(key);
@@ -419,7 +422,18 @@ export function household(
             ambiguous: false,
           });
         }
-        const cmd = command(state, edit(structuredClone(state)));
+        const special = (
+          edit as Edit & {
+            special?: {
+              revision: number;
+              kind: "physical" | "transfer";
+              item?: string;
+            };
+          }
+        ).special;
+        if (special && special.revision !== state.revision)
+          throw Error("Stock changed. Refresh before confirming.");
+        const cmd = special ?? command(state, edit(structuredClone(state)));
         // Only a definite revision conflict permits rebasing. Compare list
         // increments by delta, and batch edits against the selected batch.
         const previous = state.items.find((i) => i.id === cmd.item);

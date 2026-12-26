@@ -291,14 +291,14 @@ try {
       )
       .run();
   }
-  const budgetCall = async (body) => {
+  const budgetCall = async (body, destination = "budget") => {
     const r = await mf.dispatchFetch(origin + "/budget", {
       method: "POST",
       headers: {
         Origin: origin,
         Authorization: "Bearer tester1",
         "Content-Type": "application/json",
-        "X-Household": "budget",
+        "X-Household": destination,
       },
       body: JSON.stringify(body),
     });
@@ -400,6 +400,92 @@ try {
       .bind(path, JSON.stringify(value))
       .run();
   }
+  house = "legacy";
+  house = (await call("create", { name: "Transfer" })).house;
+  const invitation = await call("invite", { target: "tester2" });
+  await call("join", { token: invitation.token }, "tester2");
+  const payload = {
+    format: "shelfcontrol-current",
+    version: 1,
+    state: {
+      revision: 8,
+      plannedMeals: 1,
+      plannedSoups: 0,
+      nextShop: "2027-01-01",
+      history: [],
+      purchases: [],
+      items: Array.from({ length: 210 }, (_, j) => ({
+        name: "Test " + j,
+        id: "i" + j,
+        category: "Other",
+        unit: "pcs",
+        policy: "manual",
+        shopping: 0,
+        reserve: 0,
+        notes: "x".repeat(840),
+        batches: [
+          {
+            id: "b" + j,
+            label: "Trial",
+            location: "Shelf",
+            quantity: j ? 2 : null,
+            expires: "2029-01-01",
+            tags: [],
+            retail: { brand: "Trial", size: 75, unit: "g" },
+          },
+        ],
+      })),
+    },
+  };
+  const digest = Buffer.from(
+    await crypto.subtle.digest("SHA-256", Buffer.from(JSON.stringify(payload))),
+  ).toString("hex");
+  const transfer = {
+    action: "commit",
+    key: "setup",
+    revision: 0,
+    command: {
+      kind: "transfer",
+      confirmHouse: house,
+      confirmDigest: digest,
+      file: { ...payload, digest },
+    },
+  };
+  await call("commit", transfer, "tester2", 403);
+  await call(
+    "commit",
+    { ...transfer, command: { ...transfer.command, confirmHouse: "wrong" } },
+    "tester1",
+    400,
+  );
+  const imported = await budgetCall(transfer, house);
+  assert.deepEqual(imported.json.items, payload.state.items);
+  console.log(
+    "PASS transfer bytes, queries, max write",
+    Buffer.byteLength(JSON.stringify(transfer)),
+    imported.prep,
+    imported.maxWrite,
+  );
+  assert.equal((await call("commit", transfer)).revision, 1);
+  await call("commit", { ...transfer, key: "again" }, "tester1", 409);
+  const count = {
+    key: "count",
+    revision: 1,
+    command: {
+      kind: "physical",
+      quantity: 0,
+      item: "i0",
+      batch: "b0",
+      revision: 1,
+    },
+  };
+  await call("commit", count, "tester2");
+  await call("commit", count, "tester2");
+  assert.equal((await call("read")).items[0].batches[0].quantity, 0);
+  await call("commit", { ...count, key: "stale" }, "tester1", 409);
+  console.log(
+    "PASS owner only, destination, shared count zero, stale and replay",
+  );
   house = "legacy";
   for (const mode of ["dry", "apply", "apply", "rollback", "resume"]) {
     assert.equal(

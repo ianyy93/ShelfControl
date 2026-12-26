@@ -1,3 +1,4 @@
+import { seedEmpty, countBatch } from "../src/v2/portable";
 import type {
   Firestore,
   DocumentReference,
@@ -208,7 +209,11 @@ export async function handle(
       // V2 markers lack command digests. Never replay them as new writes.
       if ((await tx.get(list.collection("operations").doc(body.key))).exists)
         throw new Conflict();
-      const digest = hash(canonicalJson(body.command));
+      const cmd = body.command;
+      if (cmd?.kind === "transfer" && !owner) throw new Forbidden();
+      const digest = hash(
+        cmd?.kind === "transfer" ? JSON.stringify(cmd) : canonicalJson(cmd),
+      );
       if (prior.exists) {
         if (
           prior.get("uid") !== uid ||
@@ -219,7 +224,23 @@ export async function handle(
         return state;
       }
       if (state.revision !== body.revision) throw new Conflict();
-      const next = execute(state, body.command);
+      let next: State;
+      if (cmd.kind === "transfer") {
+        assert(
+          cmd.confirmHouse === house &&
+            cmd.confirmDigest === cmd.file.digest &&
+            body.revision === 0,
+        );
+        next = await seedEmpty(state, cmd.file);
+      } else if (cmd.kind === "physical") {
+        next = countBatch(
+          state,
+          cmd.item,
+          cmd.batch,
+          cmd.quantity,
+          cmd.revision,
+        );
+      } else next = execute(state, body.command);
       assert(next.revision === state.revision + 1);
       write(tx, list, next, buffers);
       tx.create(marker, {

@@ -273,6 +273,11 @@ export async function openCopy(items?: Item[]) {
   }
   const repo: Repository = {
     label: "PRIVATE COPY · Local",
+    async savedCopy() {
+      const old=await transaction()
+      verify(old)
+      return old!.state
+    },
     reviewDraft: {
       read: () => current.plans ?? [],
       async write(plans) {

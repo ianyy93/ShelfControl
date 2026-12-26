@@ -1,3 +1,4 @@
+import { Transfer } from "./Transfer";
 import { Daily } from "./Daily";
 import { Targets, SharedGoal } from "./Targets";
 import { participates } from "./domain";
@@ -448,6 +449,12 @@ export default function Review({
           />
         ) : (
           <>
+            <Transfer
+              s={s}
+              save={save}
+              house={repo?.house}
+              local={repo?.savedCopy}
+            />
             {startCopy && !repo && <PrivateImport start={startCopy} />}
             <div className="group">
               {endCopy && (
