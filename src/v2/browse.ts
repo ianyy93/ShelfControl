@@ -94,6 +94,7 @@ export function inventoryRows(
     const unresolved =
       !active.length &&
       !!raw &&
+      !item.setupDate &&
       !s.history.some((h) => h.id === "review:" + item.id) &&
       (!!raw.unprocessedQuantity ||
         (!!raw.inventoryQuantity &&

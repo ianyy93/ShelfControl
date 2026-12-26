@@ -1,5 +1,6 @@
 import {
   categories,
+  validDate,
   checkRetail,
   convert,
   groups,
@@ -55,6 +56,8 @@ export type ReviewRow = {
   source: Original;
   issues: string[];
   blocked: string;
+  edited: boolean;
+  legacyLock: boolean;
   approved: string[];
   complete: boolean;
   plan?: Plan;
@@ -127,7 +130,16 @@ export function reviewRows(s: State): ReviewRow[] {
               : !item.batches.length
                 ? "No imported batches to adjust"
                 : "";
-      return { item, source, issues, blocked, approved, complete };
+      return {
+        item,
+        source,
+        issues,
+        edited,
+        legacyLock,
+        blocked: item.setupDate ? "Setup saved · " + item.setupDate : blocked,
+        approved,
+        complete,
+      };
     });
 }
 // Compare the full saved allowlist. A v10/v11 copy cannot verify later optional fields.
@@ -459,5 +471,179 @@ export function groupChange(row: ReviewRow, plan?: Plan): Change | undefined {
         !!row.source.inventoryEntries[k].packageSize,
     ),
     packageLabel: plan.packageLabel,
+  };
+}
+
+// Setup normalizes recorded evidence. It never accepts replacement quantities.
+type Rule = "count" | "measured" | "contents" | "unknown" | "printedPack";
+type SetupLine = {
+  source: Original;
+  unit: string;
+  category: Category;
+  rules: Rule[];
+  packageLabel?: string;
+};
+export type SetupFile = {
+  format: "shelfcontrol-setup";
+  version: 1;
+  asOf: string;
+  changes: SetupLine[];
+};
+export function setupPreview(s: State, file: SetupFile) {
+  requireValid(
+    file.format === "shelfcontrol-setup" &&
+      file.version === 1 &&
+      validDate(file.asOf) &&
+      Array.isArray(file.changes) &&
+      file.changes.length > 0 &&
+      file.changes.length <= 1000,
+  );
+  const rows = reviewRows(s);
+  const keyed = new Map<string, ReviewRow[]>();
+  for (const row of rows) {
+    const k = canonical(row.source);
+    keyed.set(k, [...(keyed.get(k) ?? []), row]);
+  }
+  const seen = new Set<string>();
+  const changes = file.changes.flatMap((c) => {
+    requireValid(
+      c &&
+        Array.isArray(c.rules) &&
+        categories.includes(c.category) &&
+        ["pcs", "portion", ...groups.Mass, ...groups.Volume].includes(c.unit) &&
+        c.rules.every((m) =>
+          ["count", "measured", "contents", "unknown", "printedPack"].includes(
+            m,
+          ),
+        ) &&
+        (!c.packageLabel ||
+          (c.unit === "pcs" && groups.Packaging.includes(c.packageLabel))),
+    );
+    const key = canonical(c.source);
+    requireValid(!seen.has(key));
+    seen.add(key);
+    const matches = keyed.get(key);
+    if (matches?.length !== 1) return [];
+    const r = matches[0],
+      i = r.item,
+      entries = r.source.inventoryEntries;
+    if (
+      i.setupDate ||
+      s.stockReviews?.[i.id] ||
+      r.edited ||
+      r.legacyLock ||
+      r.source.unprocessedQuantity ||
+      entries.length !== i.batches.length ||
+      (!entries.length && r.source.inventoryQuantity !== 0) ||
+      s.purchases.some((p) => p.lines.some((l) => l.itemId === i.id))
+    )
+      return [];
+    requireValid(i.batches.length === c.rules.length);
+    const after = structuredClone(i);
+    after.category = c.category;
+    after.unit = c.unit;
+    after.setupDate = file.asOf;
+    if (!after.shopping) after.shoppingUnit = c.unit;
+    after.consume = ["pcs", "portion"].includes(c.unit) ? 1 : "manual";
+    after.batches.forEach((b, k) => {
+      const e = entries[k],
+        rule = c.rules[k];
+      const q = e?.quantity,
+        u = unit(e?.unit || "");
+      let n: number | null = null;
+      if (
+        e &&
+        q != null &&
+        Number.isFinite(q) &&
+        q >= 0 &&
+        !r.issues.some((x) => /differs|negative|expiry/i.test(x))
+      ) {
+        if (q === 0) n = 0;
+        else if (!e.isOpened && !e.openedDate) {
+          if (
+            rule === "count" &&
+            c.unit === "pcs" &&
+            whole(q) &&
+            (u === "pcs" ||
+              (groups.Packaging.includes(u) && u === c.packageLabel) ||
+              (!!c.packageLabel &&
+                e.amount > 0 &&
+                [...groups.Mass, ...groups.Volume].includes(u)))
+          )
+            n = q;
+          if (
+            rule === "printedPack" &&
+            c.unit === "pcs" &&
+            whole(q) &&
+            u === "pcs" &&
+            e.amount == null
+          ) {
+            const sizes = [...i.name.matchAll(/\b([1-9]\d*)[- ]pack\b/gi)];
+            if (sizes.length === 1) n = q * Number(sizes[0][1]);
+          }
+          if (rule === "measured" && e.amount == null && u && knownUnit(u))
+            n = convert(q, u, c.unit);
+          if (rule === "contents" && whole(q) && e.amount && e.amount > 0) {
+            const from =
+              c.unit === "pcs" && ["can", "bottle"].includes(u) ? "pcs" : u;
+            n = convert(q * e.amount, from, c.unit);
+          }
+        }
+      }
+      if (
+        n !== null &&
+        (!valid(n, c.unit) ||
+          (["pcs", "portion"].includes(c.unit) && !Number.isSafeInteger(n)))
+      )
+        n = null;
+      b.quantity = n;
+      b.retail = printed(e, c.unit) ?? {};
+      if ((!e?.packageSize && rule !== "count") || !c.packageLabel) {
+        delete b.retail.size;
+        delete b.retail.unit;
+      }
+      if (c.packageLabel) b.packageLabel = c.packageLabel;
+      checkRetail(b.retail);
+    });
+    return [
+      {
+        before: i,
+        after,
+        needs: after.batches.filter((b) => b.quantity === null).length,
+      },
+    ];
+  });
+  return {
+    changes,
+    skipped: file.changes.length - changes.length,
+    revision: s.revision,
+  };
+}
+export function applySetup(s: State, revision: number, file: SetupFile) {
+  if (s.revision !== revision)
+    throw Error("Stock changed. Preview setup again.");
+  const { changes } = setupPreview(s, file);
+  if (!changes.length) throw Error("No eligible setup changes.");
+  const replacements = new Map(changes.map((x) => [x.before.id, x.after]));
+  requireValid(replacements.size === changes.length);
+  return {
+    ...s,
+    revision: s.revision + 1,
+    items: s.items.map((i) => replacements.get(i.id) ?? i),
+    history: [
+      ...s.history,
+      {
+        id: "setup:" + revision,
+        date: today(),
+        description:
+          "Recorded setup from " +
+          file.asOf +
+          " · " +
+          changes.length +
+          " items · " +
+          changes.filter((x) => x.needs).length +
+          " need physical counts. No stocktake recorded.",
+      },
+    ],
   };
 }

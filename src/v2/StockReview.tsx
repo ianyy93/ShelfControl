@@ -10,6 +10,9 @@ import { UnitSelect, ask } from "./Controls";
 import { retailText } from "./Variants";
 import {
   applyReview,
+  setupPreview,
+  applySetup,
+  type SetupFile,
   groupChange,
   printed,
   proposals,
@@ -333,13 +336,16 @@ function Entry({
       {ready && <small>{evidence(row, ready)}</small>}
       {(loaded || (focused && !hidden)) && (
         <>
-          {row.issues.length > 0 && <p>{row.issues.join(" · ")}</p>}
-          {row.source.category?.toLowerCase() === "frozen" && (
-            <small>
-              Check the category. Frozen Breakfast and Frozen Entrées are
-              separate. Raw ingredients keep their food category.
-            </small>
+          {!row.item.setupDate && row.issues.length > 0 && (
+            <p>{row.issues.join(" · ")}</p>
           )}
+          {!row.item.setupDate &&
+            row.source.category?.toLowerCase() === "frozen" && (
+              <small>
+                Check the category. Frozen Breakfast and Frozen Entrées are
+                separate. Raw ingredients keep their food category.
+              </small>
+            )}
           {!row.blocked && <Editor row={row} onPick={onPick} chosen={chosen} />}
           <details>
             <summary>Original evidence</summary>
@@ -378,10 +384,36 @@ type Props = {
   s: State;
   save: (edit: Edit, message: string) => Promise<boolean>;
 };
+function describe(i: ReviewRow["item"]) {
+  const sum = i.batches.reduce((a, b) => a + (b.quantity ?? 0), 0);
+  const unknown = i.batches.some((b) => b.quantity === null);
+  return (
+    (unknown && !sum ? "?" : Number(sum.toFixed(6)) + (unknown ? " + ?" : "")) +
+    " " +
+    i.unit
+  );
+}
 function Workspace({ s, save, repo }: Props) {
+  const [draft, preview] = useState<SetupFile>();
+  const setup = useMemo(
+    () => (draft ? setupPreview(s, draft) : undefined),
+    [s, draft],
+  );
+  const configured = s.items.filter((i) => i.setupDate);
+  const pending = configured.filter((i) =>
+    i.batches.some((b) => b.legacy && b.quantity === null),
+  );
+  const exceptions =
+    setup?.changes.filter((x) => x.needs || x.after.category === "Other") ?? [];
+
   const rows = useMemo(() => reviewRows(s), [s]);
   const [plans, set] = useState(
-      () => new Map<string, Plan>(repo?.reviewDraft?.read() ?? []),
+      () =>
+        new Map<string, Plan>(
+          (repo?.reviewDraft?.read() ?? []).filter(
+            ([id]) => !configured.some((i) => i.id === id),
+          ),
+        ),
     ),
     [picked, pick] = useState(new Map<string, Change>()),
     [raw, text] = useState(""),
@@ -392,11 +424,29 @@ function Workspace({ s, save, repo }: Props) {
   function load(input: string) {
     if (!input.trim()) return;
     try {
+      if (input.length > 12000000) throw Error();
+      const file = JSON.parse(input);
+      if (file?.format === "shelfcontrol-setup") {
+        const p = setupPreview(s, file);
+        if (!p.changes.length) {
+          preview(undefined);
+          say(
+            "Nothing to apply. Already set up, edited, reviewed or unmatched.",
+          );
+          return;
+        }
+        preview(file);
+        say("");
+        text("");
+        openGroup(false);
+        return;
+      }
       const { result, skipped } = proposals(input, rows);
       if (!result.size) {
         say("No eligible matches. Existing proposals kept.");
         return;
       }
+      preview(undefined);
       set(result);
       show("all");
       search("");
@@ -425,6 +475,7 @@ function Workspace({ s, save, repo }: Props) {
   }
   const [filter, show] = useState("all");
   const status = (r: ReviewRow) => {
+    if (r.item.setupDate) return "setup";
     if (r.complete) return "complete";
     if (r.blocked) return "locked";
     if (r.approved.length) return "partial";
@@ -463,12 +514,37 @@ function Workspace({ s, save, repo }: Props) {
   const current = Math.min(index, individual.length - 1);
   return (
     <>
-      <p>
-        Only unchanged imports are eligible. Check the physical count,
-        especially opened bags. Leave uncertain items unselected. A proposal
-        never changes stock by itself.
-      </p>
-      {plans.size > 0 && (
+      {configured.length > 0 && (
+        <section>
+          <b>Setup saved · {configured.length} items</b>
+          <p>
+            {pending.length} items need a physical count. In Inventory, open
+            Review stock and choose a batch to resolve. Recorded amounts have
+            not been physically checked.
+          </p>
+          <details>
+            <summary>Physical counts needed · {pending.length}</summary>
+            {pending.map((i) => (
+              <p key={i.id}>
+                {i.name} ·{" "}
+                {
+                  i.batches.filter((b) => b.legacy && b.quantity === null)
+                    .length
+                }{" "}
+                to check · {i.unit}
+              </p>
+            ))}
+          </details>
+        </section>
+      )}
+      {!draft && !configured.length && (
+        <p>
+          Only unchanged imports are eligible. Check the physical count,
+          especially opened bags. Leave uncertain items unselected. A proposal
+          never changes stock by itself.
+        </p>
+      )}
+      {!draft && plans.size > 0 && (
         <small>
           {rows.filter((r) => plans.has(r.item.id) && !r.blocked).length}{" "}
           remaining proposals · {ready.length} ready together ·{" "}
@@ -515,219 +591,322 @@ function Workspace({ s, save, repo }: Props) {
         </button>
       </details>
       <p role="status">{note}</p>
-      {ready.length > 0 && !picked.size && (
-        <>
-          <button aria-expanded={grouped} onClick={() => openGroup(!grouped)}>
-            Review together · {ready.length}
-          </button>
-          {grouped && (
-            <section>
-              <p>
-                Check each line. One piece means one listed container when
-                shown. Untick anything uncertain. No stock changes until you
-                confirm.
-              </p>
-              {ready.map(({ r, c }) => (
-                <label key={c.id}>
-                  <input
-                    type="checkbox"
-                    checked={!exclude.includes(c.id)}
-                    onChange={(e) =>
-                      skip(
-                        e.target.checked
-                          ? exclude.filter((x) => x !== c.id)
-                          : [...exclude, c.id],
-                      )
-                    }
-                  />
-                  <span>
-                    {r.item.name} · {r.item.category} → {c.category}
-                    <small>{evidence(r, c)}</small>
-                  </span>
-                </label>
+      {setup && draft ? (
+        <section>
+          <b>Recommended setup · {draft.asOf}</b>
+          <p>
+            {setup.changes.length} items ·{" "}
+            {setup.changes.filter((x) => x.needs).length} need physical counts ·{" "}
+            {setup.skipped} skipped
+          </p>
+          <p>
+            {
+              setup.changes.filter(
+                ({ before, after }) => before.category !== after.category,
+              ).length
+            }{" "}
+            category changes ·{" "}
+            {
+              setup.changes.filter(
+                ({ before, after }) => before.unit !== after.unit,
+              ).length
+            }{" "}
+            unit changes
+          </p>
+          <small>
+            Use recorded quantities only. Unknown amounts stay uncounted.
+            Expired stock stays recorded but unavailable. This does not confirm
+            a physical stocktake. Original records and prior edits stay intact.
+          </small>
+          {[exceptions, setup.changes].map((list, j) => (
+            <details key={j}>
+              <summary>
+                {j ? "All proposed items" : "Check later"} · {list.length}
+              </summary>
+              {list.map(({ before, after, needs }) => (
+                <section key={after.id}>
+                  <b>{after.name}</b>
+                  <small>
+                    {before.category} · {describe(before)} → {after.category} ·{" "}
+                    {describe(after)}
+                  </small>
+                  {after.batches.map((b, k) => (
+                    <small key={b.id}>
+                      {(b.legacy as { isOpened?: boolean })?.isOpened &&
+                        "Opened · "}
+                      {b.label || b.location} ·{" "}
+                      {before.batches[k].quantity ?? "?"} {before.unit} →{" "}
+                      {b.quantity ?? "?"} {after.unit} {b.packageLabel}{" "}
+                      {b.retail?.size && retailText(b.retail)}{" "}
+                      {b.expires && " · expires " + b.expires}
+                    </small>
+                  ))}
+                  {!!needs && (
+                    <small>Physical count needed · {needs} batches</small>
+                  )}
+                  {after.category === "Other" && <small>Check category</small>}
+                </section>
               ))}
+            </details>
+          ))}
+          <button
+            className="primary"
+            disabled={busy || !setup.changes.length}
+            onClick={async () => {
+              working(true);
+              try {
+                if (
+                  await save(
+                    (x) => applySetup(x, setup.revision, draft),
+                    "Recommended setup saved",
+                  )
+                ) {
+                  set(new Map());
+                  preview(undefined);
+                  show("all");
+                  search("");
+                  bump(generation + 1);
+                  say(
+                    "Saved locally. Check remaining quantities in Inventory.",
+                  );
+                }
+              } finally {
+                working(false);
+              }
+            }}
+          >
+            Apply recommended setup
+          </button>
+          <button disabled={busy} onClick={() => preview(undefined)}>
+            Cancel setup
+          </button>
+        </section>
+      ) : (
+        <>
+          {ready.length > 0 && !picked.size && (
+            <>
               <button
-                disabled={!eligible.length || busy}
+                aria-expanded={grouped}
+                onClick={() => openGroup(!grouped)}
+              >
+                Review together · {ready.length}
+              </button>
+              {grouped && (
+                <section>
+                  <p>
+                    Check each line. One piece means one listed container when
+                    shown. Untick anything uncertain. No stock changes until you
+                    confirm.
+                  </p>
+                  {ready.map(({ r, c }) => (
+                    <label key={c.id}>
+                      <input
+                        type="checkbox"
+                        checked={!exclude.includes(c.id)}
+                        onChange={(e) =>
+                          skip(
+                            e.target.checked
+                              ? exclude.filter((x) => x !== c.id)
+                              : [...exclude, c.id],
+                          )
+                        }
+                      />
+                      <span>
+                        {r.item.name} · {r.item.category} → {c.category}
+                        <small>{evidence(r, c)}</small>
+                      </span>
+                    </label>
+                  ))}
+                  <button
+                    disabled={!eligible.length || busy}
+                    onClick={async () => {
+                      if (
+                        await ask(
+                          "I verified every included count, container and category. Apply " +
+                            eligible.length +
+                            " items? These reviews will be locked.",
+                          "Apply verified group",
+                        )
+                      ) {
+                        if (
+                          await save(
+                            (x) =>
+                              applyReview(
+                                x,
+                                s.revision,
+                                eligible.map((x) => x.c),
+                              ),
+                            "Group saved",
+                          )
+                        ) {
+                          openGroup(false);
+                          skip([]);
+                          say(
+                            eligible.length +
+                              " reviewed. Skipped items are unchanged.",
+                          );
+                        }
+                      }
+                    }}
+                  >
+                    I checked these {eligible.length} items
+                  </button>
+                </section>
+              )}
+            </>
+          )}
+          <small>
+            {rows.filter((r) => !r.blocked).length} pending ·{" "}
+            {counts.filter((x) => x === "complete").length} complete ·{" "}
+            {counts.filter((x) => x === "locked").length} locked
+          </small>
+          {plans.size > 0 && (
+            <button
+              onClick={() => {
+                step(0);
+                show("individual");
+                search("");
+                openGroup(false);
+              }}
+            >
+              Check individually
+            </button>
+          )}
+          <label>
+            Review filter
+            <select value={filter} onChange={(e) => show(e.target.value)}>
+              {Object.entries({
+                all: "All items",
+                setup: "Recorded setup",
+                individual: "Remaining individual proposals",
+                partial: "Resume partial",
+                check: "Needs checking",
+                suggested: "Amounts suggested",
+                complete: "Complete",
+                locked: "Locked or skipped",
+              }).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v} (
+                  {k === "all"
+                    ? rows.length
+                    : k === "individual"
+                      ? rows.filter((r) => plans.has(r.item.id) && !r.blocked)
+                          .length - ready.length
+                      : counts.filter((x) => x === k).length}
+                  )
+                </option>
+              ))}
+            </select>
+          </label>
+          <input
+            type="search"
+            aria-label="Find imported item"
+            placeholder="Find imported item"
+            value={query}
+            onChange={(e) => {
+              step(0);
+              search(e.target.value);
+            }}
+          />
+          {picked.size > 0 && (
+            <details>
+              <summary>Selected items · {picked.size}</summary>
+              {rows
+                .filter((r) => picked.has(r.item.id))
+                .map(({ item }) => {
+                  const c = picked.get(item.id)!;
+                  return (
+                    <p key={item.id}>
+                      {item.name} · {c.category} ·{" "}
+                      {c.amounts
+                        .map((n, k) =>
+                          c.selected[k] ? String(n) + " " + c.unit : "skip",
+                        )
+                        .join(", ")}
+                    </p>
+                  );
+                })}
+            </details>
+          )}
+          {picked.size > 0 && (
+            <div className="apply-review">
+              <button
+                className="primary"
+                disabled={!picked.size}
                 onClick={async () => {
+                  const changes = [...picked.values()];
                   if (
                     await ask(
-                      "I verified every included count, container and category. Apply " +
-                        eligible.length +
-                        " items? These reviews will be locked.",
-                      "Apply verified group",
+                      "Update " +
+                        changes.length +
+                        " checked items in this private copy? Skipped batches stay unchanged. Reviewed batches are locked. You can resume skipped batches in the same unit.",
+                      "Apply checked changes",
                     )
-                  ) {
+                  )
                     if (
                       await save(
-                        (x) =>
-                          applyReview(
-                            x,
-                            s.revision,
-                            eligible.map((x) => x.c),
-                          ),
-                        "Group saved",
+                        (x) => applyReview(x, s.revision, changes),
+                        "Stock review saved",
                       )
                     ) {
-                      openGroup(false);
-                      skip([]);
+                      pick(new Map());
+                      search("");
+                      step(0);
                       say(
-                        eligible.length +
-                          " reviewed. Skipped items are unchanged.",
+                        changes.length +
+                          " reviewed. Other proposals are still available.",
                       );
                     }
-                  }
                 }}
               >
-                I checked these {eligible.length} items
+                Review changes · {picked.size}
               </button>
-            </section>
+            </div>
           )}
+          {filter === "individual" &&
+            (individual.length ? (
+              <div className="row">
+                <button
+                  disabled={current <= 0}
+                  onClick={() => step(current - 1)}
+                >
+                  Previous
+                </button>
+                <span>
+                  {current + 1} / {individual.length}
+                </span>
+                <button
+                  disabled={current >= individual.length - 1}
+                  onClick={() => step(current + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            ) : (
+              <small>No remaining matches</small>
+            ))}
+          {list.map((r) => (
+            <Entry
+              focused={filter === "individual"}
+              hidden={
+                (filter === "individual"
+                  ? individual[current]?.item.id !== r.item.id
+                  : filter !== "all" && filter !== status(r)) ||
+                !r.item.name.toLowerCase().includes(query.toLowerCase())
+              }
+              key={generation + r.item.id + ":" + r.approved.length}
+              row={{ ...r, plan: plans.get(r.item.id) }}
+              chosen={picked.has(r.item.id)}
+              onPick={(v) => {
+                const next = new Map(picked);
+                if (v) next.set(r.item.id, v);
+                else next.delete(r.item.id);
+                pick(next);
+              }}
+            />
+          ))}
         </>
       )}
-      <small>
-        {rows.filter((r) => !r.blocked).length} pending ·{" "}
-        {counts.filter((x) => x === "complete").length} complete ·{" "}
-        {counts.filter((x) => x === "locked").length} locked
-      </small>
-      {plans.size > 0 && (
-        <button
-          onClick={() => {
-            step(0);
-            show("individual");
-            search("");
-            openGroup(false);
-          }}
-        >
-          Check individually
-        </button>
-      )}
-      <label>
-        Review filter
-        <select value={filter} onChange={(e) => show(e.target.value)}>
-          {Object.entries({
-            all: "All items",
-            individual: "Remaining individual proposals",
-            partial: "Resume partial",
-            check: "Needs checking",
-            suggested: "Amounts suggested",
-            complete: "Complete",
-            locked: "Locked or skipped",
-          }).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v} (
-              {k === "all"
-                ? rows.length
-                : k === "individual"
-                  ? rows.filter((r) => plans.has(r.item.id) && !r.blocked)
-                      .length - ready.length
-                  : counts.filter((x) => x === k).length}
-              )
-            </option>
-          ))}
-        </select>
-      </label>
-      <input
-        type="search"
-        aria-label="Find imported item"
-        placeholder="Find imported item"
-        value={query}
-        onChange={(e) => {
-          step(0);
-          search(e.target.value);
-        }}
-      />
-      {picked.size > 0 && (
-        <details>
-          <summary>Selected items · {picked.size}</summary>
-          {rows
-            .filter((r) => picked.has(r.item.id))
-            .map(({ item }) => {
-              const c = picked.get(item.id)!;
-              return (
-                <p key={item.id}>
-                  {item.name} · {c.category} ·{" "}
-                  {c.amounts
-                    .map((n, k) =>
-                      c.selected[k] ? String(n) + " " + c.unit : "skip",
-                    )
-                    .join(", ")}
-                </p>
-              );
-            })}
-        </details>
-      )}
-      <div className="apply-review">
-        <button
-          className="primary"
-          disabled={!picked.size}
-          onClick={async () => {
-            const changes = [...picked.values()];
-            if (
-              await ask(
-                "Update " +
-                  changes.length +
-                  " checked items in this private copy? Skipped batches stay unchanged. Reviewed batches are locked. You can resume skipped batches in the same unit.",
-                "Apply checked changes",
-              )
-            )
-              if (
-                await save(
-                  (x) => applyReview(x, s.revision, changes),
-                  "Stock review saved",
-                )
-              ) {
-                pick(new Map());
-                search("");
-                step(0);
-                say(
-                  changes.length +
-                    " reviewed. Other proposals are still available.",
-                );
-              }
-          }}
-        >
-          Review changes · {picked.size}
-        </button>
-      </div>
-      {filter === "individual" &&
-        (individual.length ? (
-          <div className="row">
-            <button disabled={current <= 0} onClick={() => step(current - 1)}>
-              Previous
-            </button>
-            <span>
-              {current + 1} / {individual.length}
-            </span>
-            <button
-              disabled={current >= individual.length - 1}
-              onClick={() => step(current + 1)}
-            >
-              Next
-            </button>
-          </div>
-        ) : (
-          <small>No remaining matches</small>
-        ))}
-      {list.map((r) => (
-        <Entry
-          focused={filter === "individual"}
-          hidden={
-            (filter === "individual"
-              ? individual[current]?.item.id !== r.item.id
-              : filter !== "all" && filter !== status(r)) ||
-            !r.item.name.toLowerCase().includes(query.toLowerCase())
-          }
-          key={generation + r.item.id + ":" + r.approved.length}
-          row={{ ...r, plan: plans.get(r.item.id) }}
-          chosen={picked.has(r.item.id)}
-          onPick={(v) => {
-            const next = new Map(picked);
-            if (v) next.set(r.item.id, v);
-            else next.delete(r.item.id);
-            pick(next);
-          }}
-        />
-      ))}
     </>
   );
 }

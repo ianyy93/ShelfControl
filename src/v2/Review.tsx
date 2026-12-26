@@ -341,6 +341,19 @@ export default function Review({
           </section>
         )}
         <h1>{tabs[tab]}</h1>
+        {tab === 1 && endCopy && s.items.some((i) => i.setupDate) && (
+          <small>
+            Recorded setup ·{" "}
+            {
+              s.items.filter(
+                (i) =>
+                  i.setupDate &&
+                  i.batches.some((b) => b.legacy && b.quantity === null),
+              ).length
+            }{" "}
+            items need a physical count. Open Review stock to resolve them.
+          </small>
+        )}
         {repo &&
           tab === 1 &&
           s.items.some(
@@ -1150,7 +1163,12 @@ function Inventory({
         )
           reasons.add("Due soon");
         if (b.pending) reasons.add("Prepare");
-        if (b.quantity === null) reasons.add("Check quantity");
+        if (b.quantity === null)
+          reasons.add(
+            i.setupDate && b.legacy
+              ? "Physical count needed"
+              : "Check quantity",
+          );
         if (
           !b.pending &&
           usable(b, day) &&
@@ -1511,7 +1529,10 @@ function Inventory({
                       </small>
                       {b.quantity === null && (
                         <p>
-                          Needs review · Enter the actual amount in {i.unit}.
+                          {i.setupDate && b.legacy
+                            ? "Physical count needed · Enter the remaining amount, including zero, in "
+                            : "Needs review · Enter the actual amount in "}
+                          {i.unit}.
                         </p>
                       )}
                       {shortcut(i, b) && (
@@ -1548,7 +1569,10 @@ function Inventory({
                               kind = (
                                 e.nativeEvent as SubmitEvent
                               ).submitter?.getAttribute("value"),
-                              quantity = +val(f, "amount"),
+                              quantity =
+                                kind === "resolve" && !val(f, "amount")
+                                  ? NaN
+                                  : +val(f, "amount"),
                               location = val(f, "place") || "Unassigned",
                               label = val(f, "label");
                             if (kind === "discard")

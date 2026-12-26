@@ -49,6 +49,7 @@ export type Batch = {
   mealEstimate?: number;
 };
 export type Item = {
+  setupDate?: string;
   prep?: string | null; // absent learns from history, null means skip, id selects output
   consume?: Consume;
   requestedCode?: string;
@@ -993,7 +994,9 @@ export function changeBatch(
   if (op.kind === "resolve") {
     const n = convert(op.quantity, op.unit, i.unit);
     assert(
-      b.quantity === null && n !== null && positive(n),
+      b.quantity === null &&
+        n !== null &&
+        (positive(n) || (n === 0 && !!i.setupDate && !!b.legacy)),
       "Choose a positive quantity in the item's unit.",
     );
     if (op.adjust !== undefined) {
