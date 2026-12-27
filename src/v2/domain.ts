@@ -896,6 +896,15 @@ export function recordPurchase(s: State, p: Purchase): State {
   out.revision++;
   return out;
 }
+// Single-item edits never mutate other items or earlier log entries.
+export function copyForItem(s: State, key: string): State {
+  return {
+    ...s,
+    items: s.items.map((i) => (i.id === key ? structuredClone(i) : i)),
+    history: s.history.slice(),
+    ...(s.events ? { events: s.events.slice() } : {}),
+  };
+}
 export function changeBatch(
   s: State,
   itemId: string,
@@ -913,7 +922,7 @@ export function changeBatch(
     | { kind: "move"; location: string }
     | { kind: "resolve"; adjust?: number; quantity: number; unit: string },
 ): State {
-  const out = structuredClone(s),
+  const out = copyForItem(s, itemId),
     i = out.items.find((i) => i.id === itemId);
   assert(i, "Item not found");
   const b = i.batches.find((b) => b.id === batchId);
@@ -1127,7 +1136,7 @@ export function editItem(
   edit: (i: Item) => void,
 ): Edit {
   return (s) => {
-    const out = structuredClone(s),
+    const out = copyForItem(s, key),
       item = out.items.find((i) => i.id === key);
     assert(item, "Missing item");
     edit(item);

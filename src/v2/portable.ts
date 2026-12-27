@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   categories,
+  copyForItem,
   validateAction,
   checkPrice,
   knownUnit,
@@ -170,8 +171,13 @@ function ok(x: unknown): asserts x {
 function safe(v: unknown, d = 0) {
   ok(d < 24);
   if (typeof v === "number") ok(Number.isFinite(v));
+  if (Array.isArray(v)) {
+    for (const x of v) safe(x, d + 1);
+    return;
+  }
   if (v && typeof v === "object")
-    for (const [k, x] of Object.entries(v)) {
+    for (const k of Object.keys(v)) {
+      const x = (v as Record<string, unknown>)[k];
       ok(
         !/^(?:__proto__|constructor|prototype|ownerId|creatorId|members|uid|userId|email|secret|authorization|credentials|password|token|apiKey|access_token|refresh_token|private_key)$/i.test(
           k,
@@ -330,7 +336,7 @@ export function countBatch(
   n: number,
   revision: number,
 ) {
-  const out = structuredClone(s),
+  const out = copyForItem(s, itemId),
     i = out.items.find((x) => x.id === itemId),
     b = i?.batches.find((x) => x.id === batchId);
   ok(
@@ -381,7 +387,7 @@ const discovery = z
   .strict();
 export function foundStock(s: State, revision: number, input: unknown) {
   const d = discovery.parse(input);
-  const out = structuredClone(s),
+  const out = copyForItem(s, d.item),
     i = out.items.find((x) => x.id === d.item);
   ok(revision === s.revision && i && i.unit === d.unit);
   checkRetail(d.retail);

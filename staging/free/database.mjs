@@ -36,17 +36,41 @@ export function database(db) {
         const version = async () =>
           (await sql("SELECT version FROM epochs WHERE house=?", house).first())
             ?.version ?? 0;
+        // Read the epoch and initial membership/head in one SQLite snapshot.
+        // Cache only within this transaction attempt. The final epoch guard
+        // still covers every read, including reads made after this query.
+        const cache = new Map();
         const getAll = async (...refs) => {
           refs.forEach(check);
-          epoch ??= await version();
-          const rows = await sql(
-            "SELECT path,value FROM docs WHERE path IN (" +
-              refs.map(() => "?").join(",") +
-              ")",
-            ...refs.map((r) => r.path),
-          ).all();
+          const missing = refs
+            .map((r) => r.path)
+            .filter((path) => !cache.has(path));
+          const first = epoch === undefined;
+          if (first && missing.includes("lists/" + house))
+            missing.push("lists/" + house + "/sync/head");
+          if (missing.length) {
+            const rows = await sql(
+              "SELECT path,value FROM docs WHERE path IN (" +
+                missing.map(() => "?").join(",") +
+                ")" +
+                (first
+                  ? " UNION ALL SELECT NULL,COALESCE((SELECT version FROM epochs WHERE house=?),0)"
+                  : ""),
+              ...missing,
+              ...(first ? [house] : []),
+            ).all();
+            if (first) {
+              epoch = rows.results.find((x) => x.path === null)?.value;
+              assert(Number.isSafeInteger(epoch));
+            }
+            for (const path of missing)
+              cache.set(
+                path,
+                rows.results.find((x) => x.path === path),
+              );
+          }
           return refs.map((r) => {
-            const row = rows.results.find((x) => x.path === r.path);
+            const row = cache.get(r.path);
             const data = row ? JSON.parse(row.value) : {};
             return {
               ref: r,

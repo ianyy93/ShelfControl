@@ -476,6 +476,10 @@ try {
     "tester1",
     400,
   );
+  const damaged = structuredClone(transfer);
+  damaged.command.file.state.items[0].batches[0].quantity = -1;
+  await call("commit", damaged, "tester1", 400);
+  assert.equal((await call("read")).revision, 0);
   const imported = await budgetCall(transfer, house);
   assert.deepEqual(imported.json.items, payload.state.items);
   console.log(
@@ -528,6 +532,34 @@ try {
   );
   assert.equal(replay.purchases.length, 0);
   console.log("PASS found stock replay and verified zero");
+  const editBudget = await budgetCall(
+    {
+      action: "commit",
+      key: "edit23",
+      revision: 3,
+      command: {
+        kind: "settings",
+        item: "i0",
+        fields: {
+          name: "Test 0",
+          category: "Other",
+          unit: "pcs",
+          shopping: 1,
+          reserve: 0,
+          policy: "manual",
+        },
+      },
+    },
+    house,
+  );
+  assert.equal(editBudget.json.items[0].shopping, 1);
+  assert.deepEqual((await call("read")).items, editBudget.json.items);
+  assert(editBudget.maxWrite <= 5);
+  console.log(
+    "PASS bounded edit queries and max statements",
+    editBudget.prep,
+    editBudget.maxWrite,
+  );
   house = "legacy";
   for (const mode of ["dry", "apply", "apply", "rollback", "resume"]) {
     assert.equal(

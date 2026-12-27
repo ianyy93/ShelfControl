@@ -42,7 +42,7 @@ No hosted resources are included. The local release candidate is produced with N
 7. With explicit cutover approval, create a separate empty final household. Owner selects the file in History, verifies the destination and confirms once. Retry only the exact pending action after interruption. Check source digest in history, compare totals, unknowns and links on both devices, then start History → Count by location. Count only once. A zero is an explicit observation. Blank means no submission. Progress persists across sessions and intervening stock movements invalidate prior counts. Pending preparation is separate. This is a basic existing-batch count, without audit cycles. Use Record found stock for an extra batch of an existing item, choose a saved variant or enter its brand and size, then confirm. This records a count and leaves prices unchanged. Drafts persist during remote changes while the form stays mounted. Recheck any conflict before confirming. Finish drafts before navigating away.
 8. From acceptance use only the shared household for writes. Keep the old app and offline source untouched. On failure freeze both, retain the export and server ledger, compare intervening changes before any owner-directed rollback. Never reimport over a populated household.
 
-Rehearsal command after starting local emulators and serving dist/ShelfControl.html on 4193 is TEST_SHARED=1 PREVIOUS_HTML=/path/to/prior.html node checks/setup.mjs. Local Miniflare used 13 prepared statements and a maximum 7 writes for the 233,864-byte synthetic request, against internal ceilings 48 and 16. The separate 12-chunk stress check exercises larger ongoing states. These are local measurements only.
+Rehearsal command after starting local emulators and serving dist/ShelfControl.html on 4193 is TEST_SHARED=1 PREVIOUS_HTML=/path/to/prior.html node checks/setup.mjs. Local Miniflare used 12 prepared statements and a maximum 9 statements in the write batch for the 233,894-byte synthetic request, against internal ceilings 48 and 16. The separate 12-chunk stress check exercises larger ongoing states. These are local measurements only.
 
 ## Pilot21 household refresh
 
@@ -57,3 +57,26 @@ Run npm run free:build then npm run free:check for the bundled Worker with synth
 Update the hosted assets and Worker together. Reload older tabs before creating households. Older clients missing an operation key fail closed on create. No schema changes are required. Creation uses a fresh UUID per intent and an owner-scoped deterministic document ID. A retry with the same key and trimmed name returns the existing ID without resetting its inventory. Conflicting reuse is rejected. The UI stores an unacknowledged request in the same tab's session storage, scoped by account. If storage is disabled only the open page retains it.
 
 Wait for the selected household and verify its short ID before importing. Use Retry same creation after a lost response. After closing a tab check existing households before starting a new request. Same-name creation requires a deliberate confirmation when the name is in the loaded list. The Worker returns the 20 newest matching households first. Existing households and records remain untouched. This build does not include deletion.
+
+## Pilot23 synthetic CPU gate
+
+**Keep real imports paused.** This build keeps the existing schema, v19 transfer and authorization checks. Unchanged preflight reads use the revision check. Transactions combine initial D1 reads, copy only touched items for simple actions, and reuse serialized bytes for responses. Stable item boundaries reduce shifted chunks on edits at the cost of more initial writes. The first edit to a dense snapshot may rewrite it once. The 205-item edit check used 8 statements including a batch of 5. A full read or mutation still decodes the entire state.
+
+Run `node staging/free/profile.mjs` on Linux with procfs and pgrep. Repeat with `GROW=1` for 2,000 additional synthetic history entries. To reproduce the baseline use the same script in b53d3f7. The fixture substitutes identity verification in memory only. These are local workerd main-thread CPU milliseconds including simulator routing and local D1, excluding real Google auth. One sequential run, upper median of six warm calls after the first, with substantial host noise. These figures are unsuitable for predicting billed CPU.
+
+| File bytes / build | Transfer | Full read | Revision poll | Count | Consume | Item edit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 230563 / 22 | 28.60 | 12.30 | 8.20 | 27.48 | 22.15 | 21.15 |
+| 230563 / 23 | 21.47 | 10.54 | 8.81 | 20.57 | 17.16 | 16.56 |
+| 476342 / 22 | 50.98 | 15.57 | 6.57 | 51.53 | 35.75 | 33.53 |
+| 476342 / 23 | 31.31 | 10.18 | 4.53 | 18.65 | 19.42 | 18.60 |
+
+Pilot23 first transfers took 49.42 and 59.88 ms. Isolated warm transfer inspection took 4.06 and 15.37 ms, including validation and integrity checks. At 230563 bytes decode took 0.72 ms, encode 1.14, deep copy 1.13, stringify 0.57 and stringify plus digest 0.50. These separate noisy probes are not additive. Transfers hash serialized commands, with recursive canonical sorting reserved for ordinary commands.
+
+After separate approval rehearse only synthetic records under real access controls. Isolate each action by timestamp, check CPU units, cold starts and warm p95 including auth at both sizes. Include the first edit of older storage, lost responses, two clients and revocation. Suggested gate is p95 under 7 ms with no calls reaching 10 ms, no quota errors and correct replay. Inconclusive measurements keep the gate closed.
+
+### Proposed fallback requiring design review
+
+1. Keep the one-file UI. Stage invisible immutable pages (start at 16 KiB or ten items, whichever comes first, with separate history pages). Bind the session to owner, household epoch, expected revision and source digest. Recheck access on each step. Resume by index and verified page digest, rejecting changed retries and oversize records.
+2. Validate every record, indexed uniqueness and references in bounded passes. Recompute the original stream digest server-side with resumable integrity verification. Never trust client hashes alone. Recheck ownership, empty destination, revision and complete validated manifest in one atomic pointer switch with replay marker. Expire abandoned pages in bounded batches, protecting active generations.
+3. Read by authorized revision and page. For edits fetch only affected records and required indexes, append immutable history and commit with epoch and replay guards. Keep global commands gated until equivalent checks exist. Test interruption at every step, conflict, outsider denial and rollback to a frozen prior generation. This costs more requests, D1 rows and migration complexity. Pace below the 60 requests per minute user limit and measure quotas again before adoption.

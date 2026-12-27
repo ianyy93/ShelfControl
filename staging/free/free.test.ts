@@ -486,3 +486,37 @@ it("reports only safe dependency hints and never follows account redirects", asy
     ).toBe(code.startsWith("private") ? "" : " (" + code + ")");
   }
 });
+it("preflights a hosted edit by revision, including auth, without another full download", async () => {
+  currentUserMock = { uid: "tester1", getIdToken: async () => "tok" };
+  const calls: any[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    calls.push(body);
+    if (body.action === "read")
+      return Response.json(
+        body.since === 2 ? { unchanged: true } : makeState(2, 5),
+      );
+    return Response.json(makeState(3, 4));
+  });
+  const repo = household(
+    { app: {} } as never,
+    "h",
+    "tester1",
+    "Kitchen",
+    "",
+    true,
+  );
+  let stop = () => {};
+  await new Promise<void>((resolve, reject) => {
+    stop = repo.subscribe(() => resolve(), reject);
+  });
+  try {
+    await repo.commit("test", (s) =>
+      changeBatch(s, "chops", "b1", { kind: "consume", quantity: 1 }),
+    );
+    expect(calls[1]).toEqual({ action: "read", since: 2 });
+    expect(calls[2].revision).toBe(2);
+  } finally {
+    stop();
+  }
+});

@@ -270,7 +270,13 @@ export function household(
     }
     return request(db, list, body, base);
   };
-  const read = (): Promise<State> => call({ action: "read" });
+  let snapshot: State | undefined;
+  const read = async (): Promise<State> => {
+    const cached = snapshot;
+    const response = await call({ action: "read", since: cached?.revision });
+    if (cached && response.unchanged === true) return cached;
+    return response;
+  };
   const evictIfNeeded = () => {
     if (recent.size < 64) return;
     for (const [k, v] of recent) {
@@ -343,6 +349,7 @@ export function household(
             onSync?.(null);
             if (!s.unchanged) {
               since = s.revision;
+              snapshot = structuredClone(s);
               ok(s);
             }
             schedule();
@@ -352,6 +359,7 @@ export function household(
             since = undefined;
             if (isAuthError(err)) {
               active = false;
+              snapshot = undefined;
               recent.clear();
               clearTimeout(timer);
               fail(err);
@@ -376,6 +384,7 @@ export function household(
         void refresh();
         return () => {
           active = false;
+          snapshot = undefined;
           clearTimeout(timer);
           if (typeof document !== "undefined")
             document.removeEventListener("visibilitychange", onVisible);
@@ -486,7 +495,9 @@ export function household(
         evictIfNeeded();
         recent.set(key, { body: structuredClone(body), ambiguous: false });
         try {
-          return await call(body);
+          const saved = await call(body);
+          if (polling) snapshot = structuredClone(saved);
+          return saved;
         } catch (e) {
           const err = e as RepoError;
           if (isAuthError(err)) {

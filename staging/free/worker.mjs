@@ -171,10 +171,22 @@ export function gateway(verify) {
         counts.set(uid, used);
         if (used > 60) return deny(429);
         if (!req.body) return deny(400);
-        const bytes = new Uint8Array(800000);
+        let bytes = new Uint8Array(
+          Math.min(
+            800000,
+            Math.max(4096, Number(h.get("Content-Length")) || 0),
+          ),
+        );
         let n = 0;
         for await (const part of req.body) {
-          if (n + part.length > bytes.length) return deny(413);
+          if (n + part.length > 800000) return deny(413);
+          if (n + part.length > bytes.length) {
+            const next = new Uint8Array(
+              Math.min(800000, Math.max(bytes.length * 2, n + part.length)),
+            );
+            next.set(bytes);
+            bytes = next;
+          }
           bytes.set(part, n);
           n += part.length;
         }
@@ -190,9 +202,25 @@ export function gateway(verify) {
             .all();
           return json(rows.results);
         }
-        return json(
-          await handle(database(env.DB), uid, h.get("X-Household") || "", body),
+        // Request-local only. Return the exact validated/committed JSON.
+        const encoded = new WeakMap();
+        const result = await handle(
+          database(env.DB),
+          uid,
+          h.get("X-Household") || "",
+          body,
+          encoded,
         );
+        const parts = encoded.get(result);
+        if (parts)
+          return new Response(new Blob(parts), {
+            headers: {
+              ...securityHeaders,
+              "Content-Type": "application/json",
+              "Cache-Control": "private, no-store",
+            },
+          });
+        return json(result);
       } catch (e) {
         if (e instanceof LookupUnavailable) return deny(503, e.message);
         if (/D1_|quota|no such table|SQLITE_/i.test(String(e?.message || "")))

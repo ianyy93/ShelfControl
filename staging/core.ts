@@ -25,6 +25,27 @@ const canonicalJson = (value: unknown): string => {
 };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 export function chunks(s: State) {
+  // V3 reads concatenate bytes. Stable item boundaries prevent an early
+  // quantity edit from shifting every following chunk. Fall back to dense
+  // packing for large histories or unusually large groups.
+  if (s.items.length >= 100 && s.items.length <= 500) {
+    const { items, ...rest } = s;
+    const parts: Buffer[] = [];
+    for (let n = 0; n < items.length; n += 50) {
+      const group = JSON.stringify(items.slice(n, n + 50));
+      parts.push(Buffer.from((n ? "," : '{"items":[') + group.slice(1, -1)));
+    }
+    const tail = Buffer.from("]," + JSON.stringify(rest).slice(1));
+    for (let n = 0; n < tail.length; n += 65536)
+      parts.push(tail.subarray(n, n + 65536));
+    if (
+      parts.length <= 12 &&
+      parts.every((p) => p.length <= 65536) &&
+      parts.length <=
+        Math.ceil(parts.reduce((a, p) => a + p.length, 0) / 65536) + 3
+    )
+      return parts;
+  }
   const buf = Buffer.from(JSON.stringify(s));
   assert(buf.length <= 32 * 65536);
   return Array.from({ length: Math.ceil(buf.length / 65536) }, (_, i) =>
@@ -51,6 +72,7 @@ function write(
     count: data.length,
     active: true,
   });
+  return data;
 }
 async function load(
   tx: Transaction,
@@ -106,6 +128,7 @@ export async function handle(
   uid: string,
   house: string,
   body: any,
+  encoded?: WeakMap<object, Buffer[]>,
 ) {
   if (body.action === "create") {
     assert(
@@ -212,13 +235,18 @@ export async function handle(
       const { state, buffers } = await load(tx, list);
       if (body.action === "draft")
         return assistant(JSON.stringify(body.receipt), state);
-      if (body.action === "read") return state;
+      if (body.action === "read") {
+        encoded?.set(state, buffers);
+        return state;
+      }
       assert(body.action === "commit");
       const marker = list.collection("commands").doc(key.parse(body.key)),
-        prior = await tx.get(marker);
+        [prior, legacy] = await tx.getAll(
+          marker,
+          list.collection("operations").doc(body.key),
+        );
       // V2 markers lack command digests. Never replay them as new writes.
-      if ((await tx.get(list.collection("operations").doc(body.key))).exists)
-        throw new Conflict();
+      if (legacy.exists) throw new Conflict();
       const cmd = body.command;
       if (cmd?.kind === "transfer" && !owner) throw new Forbidden();
       const digest = hash(
@@ -254,7 +282,8 @@ export async function handle(
         );
       } else next = execute(state, body.command);
       assert(next.revision === state.revision + 1);
-      write(tx, list, next, buffers);
+      const written = write(tx, list, next, buffers);
+      encoded?.set(next, written);
       tx.create(marker, {
         uid,
         digest,
