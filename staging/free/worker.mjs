@@ -35,6 +35,13 @@ export async function authenticate(token, cfg, fetchImpl = fetch) {
   )
     throw new Forbidden();
   const lookupKey = cfg.lookupKey ?? cfg.webKey;
+  const signal = AbortSignal.timeout(5000);
+  const unavailable = (e) =>
+    new LookupUnavailable(
+      signal.aborted || e?.name === "TimeoutError"
+        ? "lookup-timeout"
+        : "lookup-network",
+    );
   const res = await fetchImpl(
     "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" +
       lookupKey,
@@ -42,15 +49,20 @@ export async function authenticate(token, cfg, fetchImpl = fetch) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ idToken: token }),
-      signal: AbortSignal.timeout(5000),
-      redirect: "error",
+      signal,
+      // workerd rejects redirect "error" before dispatch. Never follow a redirect.
+      redirect: "manual",
     },
-  ).catch(() => {
-    throw new LookupUnavailable();
+  ).catch((e) => {
+    throw unavailable(e);
   });
-  if (res.status === 429 || res.status >= 500) throw new LookupUnavailable();
+  if (res.status === 429) throw new LookupUnavailable("lookup-429");
+  if (res.status >= 500) throw new LookupUnavailable("lookup-5xx");
   if (!res.ok) throw new Forbidden();
-  const data = await res.json();
+  const data = await res.json().catch((e) => {
+    if (e instanceof SyntaxError) throw new Forbidden();
+    throw unavailable(e);
+  });
   if (!Array.isArray(data?.users) || data.users.length !== 1)
     throw new Forbidden();
   const user = data.users[0];
@@ -74,10 +86,14 @@ export function gateway(verify) {
   const counts = new Map();
   return {
     async fetch(req, env) {
-      const deny = (status) =>
+      const deny = (status, reason = "") =>
         new Response(null, {
           status,
-          headers: { ...securityHeaders, "Cache-Control": "no-store" },
+          headers: {
+            ...securityHeaders,
+            "Cache-Control": "no-store",
+            ...(reason ? { "X-Shelf-Status": reason } : {}),
+          },
         });
       const json = (data) =>
         Response.json(data, {
@@ -144,8 +160,9 @@ export function gateway(verify) {
         }
         if (++total > 180) return deny(429);
         const uid = await verify(auth.slice(7), cfg).catch((e) => {
-          if (e instanceof LookupUnavailable || e?.code === "ERR_JWKS_TIMEOUT")
-            throw new LookupUnavailable();
+          if (e instanceof LookupUnavailable) throw e;
+          if (e?.code === "ERR_JWKS_TIMEOUT")
+            throw new LookupUnavailable("jwks-timeout");
           return null;
         });
         if (typeof uid !== "string" || !cfg.users.includes(uid))
@@ -177,17 +194,11 @@ export function gateway(verify) {
           await handle(database(env.DB), uid, h.get("X-Household") || "", body),
         );
       } catch (e) {
-        if (e instanceof LookupUnavailable) return deny(503);
+        if (e instanceof LookupUnavailable) return deny(503, e.message);
+        if (/D1_|quota|no such table|SQLITE_/i.test(String(e?.message || "")))
+          return deny(503, "d1");
         return deny(
-          e instanceof Forbidden
-            ? 403
-            : e instanceof Conflict
-              ? 409
-              : /D1_|quota|no such table|SQLITE_/i.test(
-                    String(e?.message || ""),
-                  )
-                ? 503
-                : 400,
+          e instanceof Forbidden ? 403 : e instanceof Conflict ? 409 : 400,
         );
       }
     },

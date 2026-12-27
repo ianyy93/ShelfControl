@@ -43,3 +43,11 @@ No hosted resources are included. The local release candidate is produced with N
 8. From acceptance use only the shared household for writes. Keep the old app and offline source untouched. On failure freeze both, retain the export and server ledger, compare intervening changes before any owner-directed rollback. Never reimport over a populated household.
 
 Rehearsal command after starting local emulators and serving dist/ShelfControl.html on 4193 is TEST_SHARED=1 PREVIOUS_HTML=/path/to/prior.html node checks/setup.mjs. Local Miniflare used 13 prepared statements and a maximum 7 writes for the 233,864-byte synthetic request, against internal ceilings 48 and 16. The separate 12-chunk stress check exercises larger ongoing states. These are local measurements only.
+
+## Pilot21 household refresh
+
+Pilot20 returned 503 locally before dispatching accounts:lookup. In workerd, changing only the request's redirect mode from error to manual produced one successful mocked lookup and HTTP 200 with an empty D1 result. Pilot21 explicitly rejects non-success responses including redirects. Keep the existing verified Google-only configuration, access gate, lookup secret and UID restrictions. No new configuration, schema or export is required.
+
+After an authorized isolated rollout, sign in and refresh households. HTTP 200 and an empty list is expected before household creation. For HTTP 503 share only the X-Shelf-Status hint shown on refresh. jwks-timeout means signing key retrieval timed out. lookup-network and lookup-timeout indicate account verification transport problems. lookup-429 and lookup-5xx are upstream throttling and service failures. d1 identifies a storage error. Missing hints may indicate another intermediary. HTTP 403 remains fail-closed. Never share authorization headers, lookup URLs, tokens, response bodies or session screenshots containing personal information.
+
+Run npm run free:build then npm run free:check for the bundled Worker with synthetic signed tokens and mocked outbound services. Run node checks/refresh.mjs with CHROMIUM_PATH set for the hosted React refresh view with fixture auth. Neither check uses external Google credentials.

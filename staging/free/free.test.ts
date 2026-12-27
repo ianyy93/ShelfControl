@@ -4,6 +4,8 @@ import { settings } from "../host/config";
 import { authenticate, gateway } from "./worker.mjs";
 import {
   household,
+  request,
+  statusHint,
   isAuthError,
   type RepoError,
 } from "../../src/v2/repository";
@@ -419,4 +421,68 @@ describe("repository error classification, replay safety, and polling", () => {
     );
     stop();
   });
+});
+it("reports only safe dependency hints and never follows account redirects", async () => {
+  stubJwks();
+  const token = await signToken();
+  const req = () =>
+    new Request(origin + "/api/household", {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: '{"action":"lists"}',
+    });
+  for (const reason of [
+    "jwks-timeout",
+    "lookup-network",
+    "lookup-timeout",
+    "redirect",
+  ]) {
+    const handler = gateway(async () => {
+      if (reason === "jwks-timeout")
+        throw Object.assign(Error("private"), { code: "ERR_JWKS_TIMEOUT" });
+      return authenticate(
+        token,
+        settings(baseEnv),
+        async (_url: string, init?: RequestInit) => {
+          expect(init?.redirect).toBe("manual");
+          if (reason === "redirect")
+            return Response.redirect("https://other.invalid/");
+          throw Object.assign(Error("private"), {
+            name: reason === "lookup-timeout" ? "TimeoutError" : "TypeError",
+          });
+        },
+      );
+    });
+    const r = await handler.fetch(req(), baseEnv);
+    expect(r.status).toBe(reason === "redirect" ? 403 : 503);
+    expect(r.headers.get("X-Shelf-Status")).toBe(
+      reason === "redirect" ? null : reason,
+    );
+    expect(await r.text()).toBe("");
+  }
+  currentUserMock = { uid: "tester1", getIdToken: async () => token };
+  for (const code of [
+    "lookup-429",
+    "lookup-5xx",
+    "d1",
+    "private upstream text",
+  ]) {
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(null, {
+          status: 503,
+          headers: { "X-Shelf-Status": code },
+        }),
+    );
+    expect(
+      await request({ app: {} } as never, "", { action: "lists" }).catch(
+        statusHint,
+      ),
+    ).toBe(code.startsWith("private") ? "" : " (" + code + ")");
+  }
 });

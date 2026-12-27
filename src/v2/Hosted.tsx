@@ -10,7 +10,7 @@ import {
   onAuthStateChanged,
 } from "firebase/auth";
 import { initializeFirestore } from "firebase/firestore";
-import { isAuthError, household, request } from "./repository";
+import { isAuthError, household, request, statusHint } from "./repository";
 import Review from "./Review";
 import { scan } from "./integration";
 async function config() {
@@ -63,7 +63,7 @@ export default function Hosted() {
       .catch((e) => {
         if (active) {
           if (!isAuthError(e)) {
-            warn("Household refresh unavailable");
+            warn("Household refresh unavailable" + statusHint(e));
             return;
           }
           show("");

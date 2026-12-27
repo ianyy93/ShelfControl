@@ -1,7 +1,20 @@
 import { doc, onSnapshot, type Firestore } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
 import type { Edit, State } from "./domain";
+const reasons = [
+  "lookup-timeout",
+  "lookup-network",
+  "lookup-429",
+  "lookup-5xx",
+  "jwks-timeout",
+  "d1",
+];
+export function statusHint(e: unknown) {
+  const code = (e as RepoError)?.diagnostic;
+  return code && reasons.includes(code) ? " (" + code + ")" : "";
+}
 export type RepoError = Error & {
+  diagnostic?: string;
   status?: number;
   authError?: boolean;
   ambiguous?: boolean;
@@ -107,6 +120,10 @@ export async function request(
         "Service limit or error. Check History before retrying the same action.",
         {
           status: r.status,
+          diagnostic:
+            r.status === 503
+              ? (r.headers.get("X-Shelf-Status") ?? undefined)
+              : undefined,
           ambiguous: true,
         },
       );
