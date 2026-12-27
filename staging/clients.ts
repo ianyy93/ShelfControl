@@ -74,7 +74,7 @@ async function run() {
   const home = await request(
     isolated,
     "",
-    { action: "create", name: "Provider test" },
+    { action: "create", key: crypto.randomUUID(), name: "Provider test" },
     base,
   );
   assert.equal(

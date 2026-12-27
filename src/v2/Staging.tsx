@@ -1,3 +1,4 @@
+import { CreateHousehold } from "./CreateHousehold";
 import { useState, useMemo, useEffect } from "react";
 import { initializeApp } from "firebase/app";
 import {
@@ -91,7 +92,7 @@ export default function Staging() {
               <option value="">Select household</option>
               {lists.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.name}
+                  {l.name} · {l.id.slice(-8)}
                 </option>
               ))}
             </select>
@@ -127,6 +128,27 @@ export default function Staging() {
           <details>
             <summary>Household access</summary>
             <p>Your invitation ID · {uid}</p>
+            <CreateHousehold
+              key={uid}
+              db={db}
+              uid={uid}
+              lists={lists}
+              denied={() => {
+                show("");
+                pick("");
+                set([]);
+                warn("Access denied");
+              }}
+              created={(id, name) => {
+                set((prev) => [
+                  { id, name },
+                  ...prev.filter((l) => l.id !== id),
+                ]);
+                pick(id);
+                show(id);
+                warn("");
+              }}
+            />
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -136,11 +158,12 @@ export default function Staging() {
                   ).submitter?.getAttribute("value"),
                   token = String(f.get("token")).trim(),
                   target = String(f.get("target")).trim();
+                if (!action || action === "create") return;
                 try {
                   const result = await request(
                     db,
                     action === "join" ? String(f.get("list")).trim() : selected,
-                    { action, target, token, name: f.get("newName") },
+                    { action, target, token },
                   );
                   show(result.token || result.house || "Updated");
                   warn("");
@@ -152,11 +175,6 @@ export default function Staging() {
                 }
               }}
             >
-              <label>
-                New household name
-                <input name="newName" />
-              </label>
-              <button value="create">Create household</button>
               <label>
                 Household ID
                 <input name="list" />

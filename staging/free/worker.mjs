@@ -184,7 +184,7 @@ export function gateway(verify) {
           return deny(400);
         if (body.action === "lists") {
           const rows = await env.DB.prepare(
-            "SELECT substr(path,7) id,json_extract(value,'$.name') name FROM docs INDEXED BY households WHERE path GLOB 'lists/*' AND path NOT GLOB 'lists/*/*' AND EXISTS(SELECT 1 FROM json_each(docs.value,'$.members') WHERE value=?) LIMIT 20",
+            "SELECT substr(path,7) id,json_extract(value,'$.name') name FROM docs INDEXED BY households WHERE path GLOB 'lists/*' AND path NOT GLOB 'lists/*/*' AND EXISTS(SELECT 1 FROM json_each(docs.value,'$.members') WHERE value=?) ORDER BY docs.rowid DESC LIMIT 20",
           )
             .bind(uid)
             .all();

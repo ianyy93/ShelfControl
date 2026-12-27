@@ -39,8 +39,12 @@ try {
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   page.setDefaultTimeout(9000);
   const origin = "https://stage-test.example.invalid";
+  const created = "h_" + "a".repeat(64),
+    creates = [];
+  let release;
+  const hold = new Promise((r) => (release = r));
   let calls = 0;
-  await page.route("**/*", (r) => {
+  await page.route("**/*", async (r) => {
     const url = r.request().url();
     if (url === origin + "/")
       return r.fulfill({
@@ -61,6 +65,29 @@ try {
           scan: false,
         },
       });
+    if (url === origin + "/api/household") {
+      const body = r.request().postDataJSON();
+      if (body.action === "create") {
+        creates.push(body);
+        if (creates.length === 1) {
+          await hold;
+          return r.abort();
+        }
+        return r.fulfill({ json: { house: created } });
+      }
+      if (body.action === "read")
+        return r.fulfill({
+          json: {
+            revision: 0,
+            items: [],
+            history: [],
+            purchases: [],
+            plannedMeals: 5,
+            plannedSoups: 0,
+            nextShop: "2027-01-01",
+          },
+        });
+    }
     if (
       url === origin + "/api/household" &&
       r.request().postDataJSON().action === "lists"
@@ -71,7 +98,12 @@ try {
             status: 503,
             headers: { "X-Shelf-Status": "lookup-network" },
           })
-        : r.fulfill({ json: [{ id: "house", name: "Test kitchen" }] });
+        : r.fulfill({
+            json: [
+              { id: "house", name: "Test kitchen" },
+              ...(creates.length ? [{ id: created, name: "Trial" }] : []),
+            ],
+          });
     }
     return r.abort();
   });
@@ -85,6 +117,36 @@ try {
   assert.equal(await page.getByRole("alert").count(), 0);
   console.log(
     "PASS hosted refresh hint and recovery with fixture authentication",
+  );
+  await page.getByText("Household access").click();
+  await page.getByLabel("New household name").fill("Trial");
+  await page.getByText("Create household", { exact: true }).evaluate((b) => {
+    for (let i = 0; i < 9; i++) b.click();
+  });
+  await page.waitForFunction(() =>
+    document.querySelector("button:disabled")?.textContent.includes("Creating"),
+  );
+  await page.waitForTimeout(250);
+  assert.equal(creates.length, 1);
+  release();
+  await page.getByText("Retry same creation").waitFor();
+  await page.reload();
+  await page.getByText("Household access").click();
+  await page.getByText("Retry same creation").click();
+  await page.getByText(/Created Trial/).waitFor();
+  await page.getByText("Shopping", { exact: true }).first().waitFor();
+  assert.deepEqual(creates[1], creates[0]);
+  assert.equal(
+    await page.getByLabel("Household", { exact: true }).inputValue(),
+    created,
+  );
+  await page.getByLabel("New household name").fill("trial");
+  await page.getByText("Create household", { exact: true }).click();
+  await page.locator("dialog").getByText("Cancel").click();
+  assert.equal(creates.length, 2);
+  assert.ok(calls >= 4);
+  console.log(
+    "PASS nine taps, lost reply, reload retry, selected household, same-name cancellation",
   );
 } finally {
   await browser.close();

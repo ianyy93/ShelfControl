@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 async function check() {
   const created = await handle("alice", "", {
     action: "create",
+    key: crypto.randomUUID(),
     name: "Local test",
   });
   assert("house" in created);

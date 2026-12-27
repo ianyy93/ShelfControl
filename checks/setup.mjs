@@ -173,12 +173,26 @@ for (const engine of [chromium, webkit]) {
         return page;
       };
       const a = await enter("alice");
-      await label("New household name", a).fill("Transfer test");
+      const creations = [];
+      await a.route("**/api/household", async (route) => {
+        const body = route.request().postDataJSON();
+        if (body.action !== "create") return route.continue();
+        creations.push(body);
+        const result = await route.fetch();
+        assert.equal(result.status(), 200);
+        if (creations.length === 1) return route.abort();
+        return route.fulfill({ response: result });
+      });
+      await label("New household name", a).fill("Transfer test " + Date.now());
       await click("Create household", a);
+      await click("Retry same creation", a);
       const ticket = a.locator("details output").first();
       await ticket.filter({ hasText: /\S/ }).waitFor();
       const house = await ticket.innerText();
-      await label("Household", a).selectOption(house);
+      assert.equal(await label("Household", a).inputValue(), house);
+      assert.equal(creations.length, 2);
+      assert.deepEqual(creations[0], creations[1]);
+      console.log("PASS actual committed creation retry and auto selection");
       await label("Member ID", a).fill("bob");
       await click("Invite", a);
       await ticket.filter({ hasNotText: house }).waitFor();

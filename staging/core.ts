@@ -113,9 +113,19 @@ export async function handle(
         body.name.trim() &&
         body.name.length <= 80,
     );
-    const ref = db.collection("lists").doc();
+    const intent = key.parse(body.key);
+    const ref = db.doc("lists/h_" + hash(JSON.stringify([uid, intent])));
     await db.runTransaction(
       async (tx) => {
+        const prior = await tx.get(ref);
+        if (prior.exists) {
+          if (
+            prior.get("ownerId") !== uid ||
+            prior.get("name") !== body.name.trim()
+          )
+            throw new Conflict();
+          return;
+        }
         tx.create(ref, {
           name: body.name.trim(),
           ownerId: uid,

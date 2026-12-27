@@ -123,7 +123,16 @@ try {
     });
     assert.equal(r.status, 400);
   }
-  house = (await call("create", { name: "Kitchen" })).house;
+  const intent = { name: "Kitchen", key: crypto.randomUUID() };
+  const created = await Promise.all([
+    call("create", intent),
+    call("create", intent),
+  ]);
+  house = created[0].house;
+  assert.equal(created[1].house, house);
+  assert.equal((await call("lists")).length, 1);
+  await call("create", { ...intent, name: "changed" }, "tester1", 409);
+  await call("create", { name: "no key" }, "tester1", 400);
   assert.equal((await call("lists"))[0].id, house);
   await call("read", {}, "tester2", 403);
   const { token } = await call("invite", { target: "tester2" });
@@ -400,7 +409,17 @@ try {
       .bind(path, JSON.stringify(value))
       .run();
   }
-  house = (await call("create", { name: "Transfer" })).house;
+  assert.notEqual(
+    (await call("create", { ...intent, key: crypto.randomUUID() })).house,
+    house,
+  );
+  assert.notEqual((await call("create", intent, "tester2")).house, house);
+  console.log(
+    "PASS parallel creation replay, owner isolation and same-name intent",
+  );
+  house = (await call("create", { name: "Transfer", key: crypto.randomUUID() }))
+    .house;
+  assert.equal((await call("lists"))[0].id, house);
   const invitation = await call("invite", { target: "tester2" });
   await call("join", { token: invitation.token }, "tester2");
   const payload = {

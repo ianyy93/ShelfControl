@@ -76,7 +76,13 @@ async function check() {
     const a = "tester1",
       b = "tester2",
       read = { action: "read" };
-    house = (await call(a, { action: "create", name: "Synthetic" })).house;
+    house = (
+      await call(a, {
+        action: "create",
+        key: crypto.randomUUID(),
+        name: "Synthetic",
+      })
+    ).house;
     assert(
       (await call(a, { action: "lists" })).some(
         (x: { id: string }) => x.id === house,
